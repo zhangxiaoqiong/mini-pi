@@ -1,10 +1,49 @@
 
-const agentName: string = "Mini Pi";
-const version: string = "0.1.0";
+import type { Message } from "./ai/types.js";
 
-console.log(`${agentName} v${version}`);
-console.log("Agent runtime initialized.");
-console.log(`Node.js: ${process.version}`);
-console.log(`Platform: ${process.platform}`);
-console.log(`Workspace: ${process.cwd()}`);
+const messages: Message[] = [
+  {
+    role: "system",
+    content: "You are Mini Pi."
+  },
+  {
+    role: "user",
+    content: "Read README.md"
+  },
+  {
+    role: "assistant",
+    content: "",
+    toolCalls: [
+      {
+        id: "call_001",
+        name: "read",
+        arguments: {
+          path: "README.md"
+        }
+      }
+    ]
+  },
+  {
+    role: "tool",
+    toolCallId: "call_001",
+    content: "# Mini Pi",
+    isError: false
+  },
+  {
+    role: "assistant",
+    content: "Mini Pi is an AI Agent harness."
+  }
+];
 
+console.log(JSON.stringify(messages, null, 2));
+
+// Verify type narrowing.
+for (const message of messages) {
+  if (message.role === "assistant") {
+    console.log("Tool calls:", message.toolCalls ?? []);
+  }
+
+  if (message.role === "tool") {
+    console.log("Tool call ID:", message.toolCallId);
+  }
+}

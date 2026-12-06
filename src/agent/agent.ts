@@ -1,7 +1,14 @@
 
 import { AgentEventBus } from "./events.js";
 
-import type { ModelProvider } from "../ai/provider.js";
+import {
+  MaxTurnsExceededError,
+  AgentBusyError
+} from "./errors.js";
+
+import type {
+  ModelProvider
+} from "../ai/provider.js";
 
 import type {
   Message,
@@ -12,26 +19,46 @@ import type {
 
 import type { Tool } from "../tools/types.js";
 
+export interface AgentOptions {
+  maxTurns?: number;
+  systemPrompt?: string;
+}
+
 export class Agent {
   readonly events = new AgentEventBus();
 
-  private messages: Message[] = [
-    {
-      role: "system",
-      content:
-        "You are Mini Pi. Use tools when necessary."
-    }
-  ];
+  private readonly messages: Message[];
+
+  private readonly maxTurns: number;
+
+  private running = false;
 
   constructor(
     private readonly provider: ModelProvider,
-    private readonly tools: Tool[] = []
-  ) {}
+    private readonly tools: Tool[] = [],
+    options: AgentOptions = {}
+  ) {
+    this.maxTurns = options.maxTurns ?? 10;
 
-  private async callModel(
-    tools: Tool[]
-  ): Promise<AssistantMessage> {
+    if (
+      !Number.isSafeInteger(this.maxTurns) ||
+      this.maxTurns < 1
+    ) {
+      throw new Error("maxTurns must be a positive integer");
+    }
 
+    this.messages = [
+      {
+        role: "system",
+        content:
+          options.systemPrompt ??
+          "You are Mini Pi. Use tools when necessary."
+      }
+    ];
+  }
+
+  // Invoke the model and collect streaming events.
+  private async callModel(): Promise<AssistantMessage> {
     this.events.emit({
       type: "model_start",
       model: this.provider.model
@@ -43,20 +70,23 @@ export class Agent {
     for await (
       const event of this.provider.stream(
         this.getMessages(),
-        tools
+        this.tools
       )
     ) {
-      if (event.type === "text_delta") {
-        content += event.text;
+      switch (event.type) {
+        case "text_delta":
+          content += event.text;
 
-        this.events.emit({
-          type: "text_delta",
-          text: event.text
-        });
-      }
+          this.events.emit({
+            type: "text_delta",
+            text: event.text
+          });
 
-      if (event.type === "tool_call") {
-        toolCalls.push(event.call);
+          break;
+
+        case "tool_call":
+          toolCalls.push(event.call);
+          break;
       }
     }
 
@@ -76,10 +106,10 @@ export class Agent {
     return response;
   }
 
+  // Execute one tool call.
   private async executeTool(
     call: ToolCall
   ): Promise<ToolMessage> {
-
     this.events.emit({
       type: "tool_start",
       toolCallId: call.id,
@@ -127,7 +157,80 @@ export class Agent {
     return result;
   }
 
+  // Core agent loop.
+  private async loop(): Promise<AssistantMessage> {
+    for (
+      let turn = 1;
+      turn <= this.maxTurns;
+      turn++
+    ) {
+      const start = Date.now();
+
+      let toolCallCount = 0;
+
+      let status:
+        | "continue"
+        | "completed"
+        | "error" = "error";
+
+      try {
+        this.events.emit({
+          type: "turn_start",
+          turn,
+          maxTurns: this.maxTurns
+        });
+
+        const response = await this.callModel();
+
+        const calls = response.toolCalls ?? [];
+
+        toolCallCount = calls.length;
+
+        // No tool calls: the agent has finished.
+        if (calls.length === 0) {
+          status = "completed";
+
+          return response;
+        }
+
+        // Do not execute tools if there is no
+        // remaining turn to process their results.
+        if (turn === this.maxTurns) {
+          throw new MaxTurnsExceededError(
+            this.maxTurns
+          );
+        }
+
+        // Execute tools sequentially.
+        for (const call of calls) {
+          const result = await this.executeTool(call);
+
+          this.messages.push(result);
+        }
+
+        status = "continue";
+
+      } finally {
+        this.events.emit({
+          type: "turn_end",
+          turn,
+          toolCalls: toolCallCount,
+          durationMs: Date.now() - start,
+          status
+        });
+      }
+    }
+
+    throw new MaxTurnsExceededError(this.maxTurns);
+  }
+
   async run(prompt: string): Promise<AssistantMessage> {
+    if (this.running) {
+      throw new AgentBusyError();
+    }
+
+    this.running = true;
+
     const start = Date.now();
     const checkpoint = this.messages.length;
 
@@ -142,36 +245,10 @@ export class Agent {
         content: prompt
       });
 
-      // First model invocation.
-      const response = await this.callModel(
-        this.tools
-      );
-
-      if (!response.toolCalls?.length) {
-        return response;
-      }
-
-      // Execute one batch of tool calls.
-      for (const call of response.toolCalls) {
-        const result = await this.executeTool(call);
-
-        this.messages.push(result);
-      }
-
-      // Second model invocation.
-      // No further tools are offered.
-      const finalResponse = await this.callModel([]);
-
-      if (finalResponse.toolCalls?.length) {
-        throw new Error(
-          "Unexpected additional tool calls"
-        );
-      }
-
-      return finalResponse;
+      return await this.loop();
 
     } catch (error) {
-      // Restore message history on failure.
+      // Restore the message history.
       this.messages.length = checkpoint;
 
       this.events.emit({
@@ -182,11 +259,19 @@ export class Agent {
       throw error;
 
     } finally {
-      this.events.emit({
-        type: "agent_end",
-        durationMs: Date.now() - start
-      });
+      try {
+        this.events.emit({
+          type: "agent_end",
+          durationMs: Date.now() - start
+        });
+      } finally {
+        this.running = false;
+      }
     }
+  }
+
+  get isRunning(): boolean {
+    return this.running;
   }
 
   getMessages(): Message[] {

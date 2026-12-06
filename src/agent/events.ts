@@ -1,14 +1,28 @@
 
 import { EventEmitter } from "node:events";
 
-// Agent lifecycle events.
 export type AgentEvent =
-  | { type: "agent_start"; prompt: string }
-  | { type: "model_start"; model: string }
-  | { type: "text_delta"; text: string }
-  | { type: "model_end"; content: string }
-  | { type: "agent_error"; message: string }
-  | { type: "agent_end"; durationMs: number }
+  | {
+      type: "agent_start";
+      prompt: string;
+    }
+  | {
+      type: "turn_start";
+      turn: number;
+      maxTurns: number;
+    }
+  | {
+      type: "model_start";
+      model: string;
+    }
+  | {
+      type: "text_delta";
+      text: string;
+    }
+  | {
+      type: "model_end";
+      content: string;
+    }
   | {
       type: "tool_start";
       toolCallId: string;
@@ -22,14 +36,26 @@ export type AgentEvent =
       content: string;
       isError: boolean;
     }
-  ;
+  | {
+      type: "turn_end";
+      turn: number;
+      toolCalls: number;
+      durationMs: number;
+      status: "continue" | "completed" | "error";
+    }
+  | {
+      type: "agent_error";
+      message: string;
+    }
+  | {
+      type: "agent_end";
+      durationMs: number;
+    };
 
-// Agent event listener.
 export type AgentEventListener = (
   event: AgentEvent
 ) => void;
 
-// In-process event bus.
 export class AgentEventBus {
   private readonly emitter = new EventEmitter();
 

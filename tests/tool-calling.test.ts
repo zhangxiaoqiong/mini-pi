@@ -106,7 +106,7 @@ test("Agent executes tool and returns result", async () => {
           }
         };
       } else {
-        assert.deepEqual(tools, []);
+        assert.equal(tools?.[0]?.name, "multiply");
 
         assert.deepEqual(messages.at(-1), {
           role: "tool",

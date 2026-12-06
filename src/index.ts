@@ -23,7 +23,18 @@ const provider = new OpenAICompatibleProvider({
   model
 });
 
-const agent = new Agent(provider, [multiplyTool]);
+const agent = new Agent(
+  provider,
+  [multiplyTool],
+  {
+    maxTurns: 10,
+    systemPrompt:
+      "You are Mini Pi. " +
+      "Use tools when necessary. " +
+      "For multi-step calculations, " +
+      "use tool results in subsequent steps."
+  }
+);
 
 const unsubscribe = agent.events.subscribe(event => {
   switch (event.type) {
@@ -49,6 +60,19 @@ const unsubscribe = agent.events.subscribe(event => {
     case "tool_end":
       console.log(
         `[Tool Result] ${event.content}`
+      );
+      break;
+
+    case "turn_start":
+      console.log(
+        `\n[Turn ${event.turn}/${event.maxTurns}]`
+      );
+      break;
+
+    case "turn_end":
+      console.log(
+        `[Turn End] ${event.status}, ` +
+        `${event.durationMs}ms`
       );
       break;
 

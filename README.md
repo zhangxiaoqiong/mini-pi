@@ -1,0 +1,81 @@
+# Mini Pi
+
+A lightweight, modular and extensible AI Agent harness built from scratch with TypeScript and Node.js.
+
+## 项目介绍
+
+Mini Pi 是一个参考 Pi 设计思想、从零自主实现的 AI Agent 工程项目，旨在深入理解 Agent Runtime、Context Engineering、Tool Engineering、Harness Engineering 与 AI 全栈产品开发。
+
+项目采用渐进式开发方式，不依赖现成的 Agent 编排框架实现核心运行时。
+
+## 核心能力规划
+
+- 多模型 Provider 统一接口
+- LLM Streaming 与 Tool Calling
+- Agent Loop 与状态管理
+- 文件操作与外部程序执行
+- Session、Memory 与上下文压缩
+- Skills、Extensions 与 MCP
+- 权限管理与执行环境隔离
+- CLI、Web UI 与 API
+- Tracing、Testing 与 Evals
+
+## 技术栈
+
+| 分类 | 技术 |
+|---|---|
+| Language | TypeScript |
+| Runtime | Node.js |
+| Package Manager | npm |
+| Module System | ES Modules |
+| Version Control | Git / GitHub |
+| Frontend（规划） | React / Next.js |
+| Storage（规划） | JSONL / SQLite / PostgreSQL |
+| Deployment（规划） | Docker |
+
+## Quick Start
+
+```bash
+npm ci
+npm run check
+npm run dev
+```
+
+## Build
+
+```bash
+npm run build
+npm start
+```
+
+## 项目结构
+
+```text
+src/
+├── ai/       # 模型接口与适配
+├── agent/    # Agent Runtime
+├── tools/    # 工具系统
+├── context/  # 上下文工程
+├── harness/  # Agent 运行环境
+├── cli/      # 命令行交互
+└── index.ts  # 程序入口
+tests/        # 自动化测试
+docs/         # 技术文档
+```
+
+## Development
+
+- [Architecture](docs/architecture.md)
+- [Roadmap](docs/roadmap.md)
+- [Learning Notes](docs/lessons/)
+- [Agent Development Guidelines](AGENTS.md)
+
+## Project Status
+
+Early development.
+
+本项目目前处于工程初始化阶段，核心功能将按照开发路线逐步实现。上述能力为规划，并非已经全部实现。
+
+## Design Philosophy
+
+Simple Core, Explicit Contracts, Composable Tools, Controlled Execution.

@@ -1,15 +1,28 @@
 
 import { Agent } from "./agent/agent.js";
 
-const agent = new Agent();
+import {
+  OpenAICompatibleProvider
+} from "./ai/providers/openai-compatible.js";
 
-// Subscriber 1: CLI.
-const unsubscribeUI = agent.events.subscribe(event => {
+const apiKey = process.env.LLM_API_KEY;
+const baseURL = process.env.LLM_BASE_URL;
+const model = process.env.LLM_MODEL;
+
+if (!apiKey || !baseURL || !model) {
+  throw new Error("Missing LLM configuration");
+}
+
+const provider = new OpenAICompatibleProvider({
+  apiKey,
+  baseURL,
+  model
+});
+
+const agent = new Agent(provider);
+
+const unsubscribe = agent.events.subscribe(event => {
   switch (event.type) {
-    case "agent_start":
-      console.log(`Task: ${event.prompt}`);
-      break;
-
     case "model_start":
       console.log(`Calling ${event.model}...`);
       break;
@@ -28,31 +41,16 @@ const unsubscribeUI = agent.events.subscribe(event => {
 
     case "agent_end":
       console.log(
-        `Agent finished in ${event.durationMs}ms`
+        `Finished in ${event.durationMs}ms`
       );
       break;
   }
 });
 
-// Subscriber 2: Logger.
-const eventLogs: string[] = [];
-
-const unsubscribeLogger = agent.events.subscribe(event => {
-  eventLogs.push(event.type);
-});
-
 try {
-  await agent.run("分析项目结构");
-
-  console.log("\n--- Event Logs ---");
-  console.log(eventLogs);
-
-  console.log("\n--- Message History ---");
-  console.log(
-    JSON.stringify(agent.getMessages(), null, 2)
+  await agent.run(
+    "请用三句话解释什么是 AI Agent。"
   );
-
 } finally {
-  unsubscribeUI();
-  unsubscribeLogger();
+  unsubscribe();
 }

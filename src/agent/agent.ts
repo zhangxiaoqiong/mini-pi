@@ -1,11 +1,11 @@
 
 import { AgentEventBus } from "./events.js";
+import type { ModelProvider } from "../ai/provider.js";
+
 import type {
   Message,
   AssistantMessage
 } from "../ai/types.js";
-
-import { setTimeout as sleep } from "node:timers/promises";
 
 export class Agent {
   readonly events = new AgentEventBus();
@@ -16,6 +16,10 @@ export class Agent {
       content: "You are Mini Pi."
     }
   ];
+
+  constructor(
+    private readonly provider: ModelProvider
+  ) {}
 
   async run(prompt: string): Promise<AssistantMessage> {
     const start = Date.now();
@@ -33,27 +37,21 @@ export class Agent {
 
       this.events.emit({
         type: "model_start",
-        model: "mock-llm"
+        model: this.provider.model
       });
-
-      // Simulate model streaming.
-      const chunks = [
-        "Hello, ",
-        "I am ",
-        "Mini Pi. ",
-        `Your task is: ${prompt}`
-      ];
 
       let content = "";
 
-      for (const chunk of chunks) {
-        await sleep(300);
-
-        content += chunk;
+      for await (
+        const text of this.provider.stream(
+          this.getMessages()
+        )
+      ) {
+        content += text;
 
         this.events.emit({
           type: "text_delta",
-          text: chunk
+          text
         });
       }
 
@@ -64,9 +62,10 @@ export class Agent {
 
       this.messages.push(response);
 
+
       this.events.emit({
         type: "model_end",
-        content
+        content: response.content
       });
 
       return response;

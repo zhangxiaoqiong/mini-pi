@@ -1,9 +1,13 @@
 
+import { createInterface } from "node:readline/promises";
+
 import { Agent } from "./agent/agent.js";
 
 import {
   OpenAICompatibleProvider
 } from "./ai/providers/openai-compatible.js";
+
+import { multiplyTool } from "./tools/multiply.js";
 
 const apiKey = process.env.LLM_API_KEY;
 const baseURL = process.env.LLM_BASE_URL;
@@ -19,12 +23,12 @@ const provider = new OpenAICompatibleProvider({
   model
 });
 
-const agent = new Agent(provider);
+const agent = new Agent(provider, [multiplyTool]);
 
 const unsubscribe = agent.events.subscribe(event => {
   switch (event.type) {
     case "model_start":
-      console.log(`Calling ${event.model}...`);
+      console.log(`\n[Model] ${event.model}`);
       break;
 
     case "text_delta":
@@ -35,22 +39,60 @@ const unsubscribe = agent.events.subscribe(event => {
       console.log();
       break;
 
+    case "tool_start":
+      console.log(
+        `[Tool] ${event.name}`,
+        JSON.stringify(event.arguments)
+      );
+      break;
+
+    case "tool_end":
+      console.log(
+        `[Tool Result] ${event.content}`
+      );
+      break;
+
     case "agent_error":
       console.error(event.message);
       break;
 
     case "agent_end":
       console.log(
-        `Finished in ${event.durationMs}ms`
+        `[Finished] ${event.durationMs}ms`
       );
       break;
   }
 });
 
+const rl = createInterface({
+  input: process.stdin,
+  output: process.stdout
+});
+
+console.log("Mini Pi Chat");
+console.log("Type /exit to quit.");
+
 try {
-  await agent.run(
-    "请用三句话解释什么是 AI Agent。"
-  );
+  while (true) {
+    const input = (
+      await rl.question("\nYou > ")
+    ).trim();
+
+    if (input === "/exit") {
+      break;
+    }
+
+    if (!input) {
+      continue;
+    }
+
+    try {
+      await agent.run(input);
+    } catch {
+      // Error already reported through EventBus.
+    }
+  }
 } finally {
+  rl.close();
   unsubscribe();
 }

@@ -8,7 +8,21 @@ export type AgentEvent =
   | { type: "text_delta"; text: string }
   | { type: "model_end"; content: string }
   | { type: "agent_error"; message: string }
-  | { type: "agent_end"; durationMs: number };
+  | { type: "agent_end"; durationMs: number }
+  | {
+      type: "tool_start";
+      toolCallId: string;
+      name: string;
+      arguments: Record<string, unknown>;
+    }
+  | {
+      type: "tool_end";
+      toolCallId: string;
+      name: string;
+      content: string;
+      isError: boolean;
+    }
+  ;
 
 // Agent event listener.
 export type AgentEventListener = (

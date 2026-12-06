@@ -27,5 +27,8 @@
     "tsx": "^4.23.15",
     "typescript": "^7.0.2"
   },
-  "private": true
+  "private": true,
+  "dependencies": {
+    "ajv": "^8.20.0"
+  }
 }

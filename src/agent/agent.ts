@@ -18,6 +18,7 @@ import type {
 } from "../ai/types.js";
 
 import type { Tool } from "../tools/types.js";
+import { ToolRegistry } from "../tools/registry.js";
 
 export interface AgentOptions {
   maxTurns?: number;
@@ -33,11 +34,14 @@ export class Agent {
 
   private running = false;
 
+  private readonly registry: ToolRegistry;
+
   constructor(
     private readonly provider: ModelProvider,
-    private readonly tools: Tool[] = [],
+    tools: Tool[] = [],
     options: AgentOptions = {}
-  ) {
+  ){
+    this.registry = new ToolRegistry(tools);
     this.maxTurns = options.maxTurns ?? 10;
 
     if (
@@ -70,7 +74,7 @@ export class Agent {
     for await (
       const event of this.provider.stream(
         this.getMessages(),
-        this.tools
+        this.registry.list()
       )
     ) {
       switch (event.type) {
@@ -121,15 +125,7 @@ export class Agent {
     let isError = false;
 
     try {
-      const tool = this.tools.find(
-        tool => tool.name === call.name
-      );
-
-      if (!tool) {
-        throw new Error(`Unknown tool: ${call.name}`);
-      }
-
-      content = await tool.execute(call.arguments);
+      content = await this.registry.execute(call);
 
     } catch (error) {
       isError = true;

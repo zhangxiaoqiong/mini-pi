@@ -7,6 +7,15 @@ import {
   OpenAICompatibleProvider
 } from "./ai/providers/openai-compatible.js";
 
+import path from "node:path";
+
+import { Workspace } from "./tools/workspace.js";
+
+import { createReadTool } from "./tools/read.js";
+import { createWriteTool } from "./tools/write.js";
+import { createEditTool } from "./tools/edit.js";
+import { createBashTool } from "./tools/bash.js";
+
 import { multiplyTool } from "./tools/multiply.js";
 
 const apiKey = process.env.LLM_API_KEY;
@@ -23,18 +32,36 @@ const provider = new OpenAICompatibleProvider({
   model
 });
 
+
+const workspaceRoot = path.resolve(
+  process.cwd(),
+  "workspace"
+);
+
+const workspace = new Workspace(workspaceRoot);
+
 const agent = new Agent(
   provider,
-  [multiplyTool],
+  [
+    multiplyTool,
+    createReadTool(workspace),
+    createWriteTool(workspace),
+    createEditTool(workspace),
+    createBashTool(workspaceRoot)
+  ],
   {
     maxTurns: 10,
+
     systemPrompt:
-      "You are Mini Pi. " +
-      "Use tools when necessary. " +
-      "For multi-step calculations, " +
-      "use tool results in subsequent steps."
+      "You are Mini Pi, a coding assistant. " +
+      "Use tools to inspect and modify files. " +
+      "All file paths are relative to the workspace. " +
+      "Read existing files before editing. " +
+      "Never claim an action succeeded " +
+      "without a successful tool result."
   }
 );
+
 
 const unsubscribe = agent.events.subscribe(event => {
   switch (event.type) {

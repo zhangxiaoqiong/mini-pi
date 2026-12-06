@@ -1,0 +1,22 @@
+# Dependencies
+node_modules/
+
+# Build
+dist/
+.next/
+coverage/
+*.tsbuildinfo
+
+# Secrets
+.env
+.env.*
+!.env.example
+
+# Agent runtime
+.mini-pi/
+sessions/
+workspace/
+*.log
+
+# macOS
+.DS_Store

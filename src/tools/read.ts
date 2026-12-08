@@ -13,6 +13,7 @@ export function createReadTool(
 ): Tool {
   return {
     name: "read",
+    concurrency: "parallel",
 
     description:
       "Read a UTF-8 text file in the workspace.",

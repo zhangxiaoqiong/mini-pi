@@ -102,6 +102,13 @@ const unsubscribe = agent.events.subscribe(event => {
         `${event.durationMs}ms`
       );
       break;
+    
+    case "state_change":
+      console.log(
+        `[State][${event.runId.slice(0, 8)}] ` +
+        `${event.from} -> ${event.to}`
+      );
+      break;
 
     case "agent_error":
       console.error(event.message);

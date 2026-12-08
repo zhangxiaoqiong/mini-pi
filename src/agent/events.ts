@@ -1,7 +1,8 @@
 
+import type { AgentStatus } from "./state.js";
 import { EventEmitter } from "node:events";
 
-export type AgentEvent =
+export type AgentEventPayload =
   | {
       type: "agent_start";
       prompt: string;
@@ -44,6 +45,11 @@ export type AgentEvent =
       status: "continue" | "completed" | "error";
     }
   | {
+      type: "state_change";
+      from: AgentStatus;
+      to: AgentStatus;
+    }
+  | {
       type: "agent_error";
       message: string;
     }
@@ -51,6 +57,16 @@ export type AgentEvent =
       type: "agent_end";
       durationMs: number;
     };
+
+export interface EventContext {
+  sessionId: string;
+  runId: string;
+  turnId?: string;
+  timestamp: number;
+}
+
+export type AgentEvent =
+  AgentEventPayload & EventContext;
 
 export type AgentEventListener = (
   event: AgentEvent

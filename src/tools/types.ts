@@ -6,6 +6,7 @@ export interface ToolDefinition {
 }
 
 export interface Tool extends ToolDefinition {
+  readonly concurrency?: "parallel" | "serial";
   execute(
     args: Record<string, unknown>
   ): Promise<string>;

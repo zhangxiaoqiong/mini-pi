@@ -49,6 +49,13 @@ export class ToolRegistry {
     return this.tools.has(name);
   }
 
+  canRunInParallel(name: string): boolean {
+    return (
+      this.tools.get(name)?.tool.concurrency
+      === "parallel"
+    );
+  }
+
   list(): ToolDefinition[] {
     return [...this.tools.values()].map(
       ({ tool }) => ({

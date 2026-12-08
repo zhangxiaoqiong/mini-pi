@@ -1,5 +1,9 @@
 
 import { AgentEventBus } from "./events.js";
+import { randomUUID } from "node:crypto";
+import { AgentState } from "./state.js";
+import type { AgentStatus } from "./state.js";
+import type { AgentEventPayload } from "./events.js";
 
 import {
   MaxTurnsExceededError,
@@ -32,8 +36,15 @@ export class Agent {
 
   private readonly maxTurns: number;
 
-  private running = false;
+  readonly sessionId = randomUUID();
 
+  private readonly state = new AgentState();
+
+  private runId = "";
+  private turnId: string | undefined;
+
+  private activeRun = false;
+  
   private readonly registry: ToolRegistry;
 
   constructor(
@@ -63,7 +74,7 @@ export class Agent {
 
   // Invoke the model and collect streaming events.
   private async callModel(): Promise<AssistantMessage> {
-    this.events.emit({
+    this.emit({
       type: "model_start",
       model: this.provider.model
     });
@@ -81,7 +92,7 @@ export class Agent {
         case "text_delta":
           content += event.text;
 
-          this.events.emit({
+          this.emit({
             type: "text_delta",
             text: event.text
           });
@@ -102,7 +113,7 @@ export class Agent {
 
     this.messages.push(response);
 
-    this.events.emit({
+    this.emit({
       type: "model_end",
       content
     });
@@ -114,7 +125,7 @@ export class Agent {
   private async executeTool(
     call: ToolCall
   ): Promise<ToolMessage> {
-    this.events.emit({
+    this.emit({
       type: "tool_start",
       toolCallId: call.id,
       name: call.name,
@@ -142,7 +153,7 @@ export class Agent {
       isError
     };
 
-    this.events.emit({
+    this.emit({
       type: "tool_end",
       toolCallId: call.id,
       name: call.name,
@@ -161,6 +172,7 @@ export class Agent {
       turn++
     ) {
       const start = Date.now();
+      this.turnId = `${this.runId}:${turn}`;
 
       let toolCallCount = 0;
 
@@ -170,7 +182,7 @@ export class Agent {
         | "error" = "error";
 
       try {
-        this.events.emit({
+        this.emit({
           type: "turn_start",
           turn,
           maxTurns: this.maxTurns
@@ -197,17 +209,16 @@ export class Agent {
           );
         }
 
-        // Execute tools sequentially.
-        for (const call of calls) {
-          const result = await this.executeTool(call);
+        this.transition("executing");
 
-          this.messages.push(result);
-        }
+        await this.executeBatch(calls);
+
+        this.transition("thinking");
 
         status = "continue";
 
       } finally {
-        this.events.emit({
+        this.emit({
           type: "turn_end",
           turn,
           toolCalls: toolCallCount,
@@ -220,34 +231,80 @@ export class Agent {
     throw new MaxTurnsExceededError(this.maxTurns);
   }
 
+
+  private emit(event: AgentEventPayload): void {
+    this.events.emit({
+      ...event,
+      sessionId: this.sessionId,
+      runId: this.runId,
+      ...(this.turnId
+        ? { turnId: this.turnId }
+        : {}),
+      timestamp: Date.now()
+    });
+  }
+
+  private transition(next: AgentStatus): void {
+    const from = this.state.status;
+
+    this.state.transition(next);
+
+    this.emit({
+      type: "state_change",
+      from,
+      to: next
+    });
+  }
+
+  get status(): AgentStatus {
+    return this.state.status;
+  }
+
+  get isRunning(): boolean {
+    return this.activeRun;
+  }
+
+
   async run(prompt: string): Promise<AssistantMessage> {
-    if (this.running) {
+    if (this.activeRun) {
       throw new AgentBusyError();
     }
 
-    this.running = true;
+    this.activeRun = true;
+    this.runId = randomUUID();
+    this.turnId = undefined;
 
     const start = Date.now();
     const checkpoint = this.messages.length;
 
     try {
-      this.events.emit({
+      this.emit({
         type: "agent_start",
         prompt
       });
+
+      this.transition("thinking");
 
       this.messages.push({
         role: "user",
         content: prompt
       });
 
-      return await this.loop();
+      const result = await this.loop();
+
+      this.turnId = undefined;
+      this.transition("completed");
+
+      return result;
 
     } catch (error) {
-      // Restore the message history.
       this.messages.length = checkpoint;
 
-      this.events.emit({
+      if (this.state.isRunning) {
+        this.transition("failed");
+      }
+
+      this.emit({
         type: "agent_error",
         message: String(error)
       });
@@ -256,19 +313,62 @@ export class Agent {
 
     } finally {
       try {
-        this.events.emit({
+        this.turnId = undefined;
+
+        this.emit({
           type: "agent_end",
           durationMs: Date.now() - start
         });
       } finally {
-        this.running = false;
+        this.activeRun = false;
       }
     }
   }
 
-  get isRunning(): boolean {
-    return this.running;
+
+  private async executeBatch(
+    calls: ToolCall[]
+  ): Promise<void> {
+    const maxConcurrency = 4;
+
+    const parallel = calls.every(call =>
+      this.registry.canRunInParallel(call.name)
+    );
+
+    if (!parallel) {
+      for (const call of calls) {
+        this.messages.push(
+          await this.executeTool(call)
+        );
+      }
+
+      return;
+    }
+
+    for (
+      let i = 0;
+      i < calls.length;
+      i += maxConcurrency
+    ) {
+      const batch = calls.slice(
+        i,
+        i + maxConcurrency
+      );
+
+      const results = await Promise.allSettled(
+        batch.map(call => this.executeTool(call))
+      );
+
+      for (const result of results) {
+        if (result.status === "rejected") {
+          throw result.reason;
+        }
+
+        this.messages.push(result.value);
+      }
+    }
   }
+
 
   getMessages(): Message[] {
     return structuredClone(this.messages);

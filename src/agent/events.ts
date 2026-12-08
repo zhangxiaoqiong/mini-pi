@@ -1,5 +1,8 @@
 
 import type { AgentStatus } from "./state.js";
+import type {
+  ContextStats
+} from "../context/types.js";
 import { EventEmitter } from "node:events";
 
 export type AgentEventPayload =
@@ -62,6 +65,10 @@ export type AgentEventPayload =
     }
   | {
       type: "agent_aborted";
+    }
+  | {
+      type: "context_built";
+      stats: ContextStats;
     }
   | {
       type: "agent_error";

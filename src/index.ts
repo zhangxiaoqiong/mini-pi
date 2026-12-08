@@ -120,6 +120,22 @@ const unsubscribe = agent.events.subscribe(event => {
       );
       break;
 
+    case "context_built": {
+      const stats = event.stats;
+
+      console.log(
+        `[Context] ` +
+        `~${stats.estimatedInputTokens}/` +
+        `${stats.inputBudget} tokens, ` +
+        `${(stats.utilization * 100).toFixed(1)}%, ` +
+        `messages=${stats.includedMessages}/` +
+        `${stats.totalMessages}, ` +
+        `dropped=${stats.droppedMessages}`
+      );
+
+      break;
+    }
+
     case "agent_error":
       console.error(event.message);
       break;

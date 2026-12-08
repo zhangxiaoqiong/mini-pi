@@ -5,6 +5,8 @@ import { AgentState } from "./state.js";
 import type { AgentStatus } from "./state.js";
 import type { AgentEventPayload } from "./events.js";
 import { RunControl } from "./control.js";
+import { ContextBuilder } from "../context/builder.js";
+import type { ContextConfig } from "../context/types.js";
 
 import {
   MaxTurnsExceededError,
@@ -28,6 +30,7 @@ import { ToolRegistry } from "../tools/registry.js";
 export interface AgentOptions {
   maxTurns?: number;
   systemPrompt?: string;
+  context?: Partial<ContextConfig>;
 }
 
 export class Agent {
@@ -90,6 +93,10 @@ export class Agent {
 
   private readonly registry: ToolRegistry;
 
+  private readonly contextBuilder: ContextBuilder;
+
+  private currentRunStart = 0;
+
   constructor(
     private readonly provider: ModelProvider,
     tools: Tool[] = [],
@@ -97,6 +104,14 @@ export class Agent {
   ){
     this.registry = new ToolRegistry(tools);
     this.maxTurns = options.maxTurns ?? 10;
+
+    this.contextBuilder = new ContextBuilder({
+      contextWindow: 32000,
+      reservedOutputTokens: 4096,
+      safetyMargin: 2048,
+
+      ...options.context
+    });
 
     if (
       !Number.isSafeInteger(this.maxTurns) ||
@@ -125,10 +140,23 @@ export class Agent {
     let content = "";
     const toolCalls: ToolCall[] = [];
 
+    const tools = this.registry.list();
+
+    const context = this.contextBuilder.build(
+      this.getMessages(),
+      tools,
+      this.currentRunStart
+    );
+
+    this.emit({
+      type: "context_built",
+      stats: context.stats
+    });
+
     for await (
       const event of this.provider.stream(
-        this.getMessages(),
-        this.registry.list(),
+        context.messages,
+        tools,
         this.requireControl().signal
       )
     ) {
@@ -348,6 +376,8 @@ export class Agent {
 
     const start = Date.now();
     const checkpoint = this.messages.length;
+
+    this.currentRunStart = checkpoint;
 
     try {
       this.transition("thinking");

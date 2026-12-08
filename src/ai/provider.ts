@@ -24,11 +24,13 @@ export interface ModelProvider {
 
   complete(
     messages: Message[],
-    tools?: ToolDefinition[]
+    tools?: ToolDefinition[],
+    signal?: AbortSignal
   ): Promise<AssistantMessage>;
 
   stream(
     messages: Message[],
-    tools?: ToolDefinition[]
+    tools?: ToolDefinition[],
+    signal?: AbortSignal
   ): AsyncIterable<ModelStreamEvent>;
 }

@@ -50,6 +50,20 @@ export type AgentEventPayload =
       to: AgentStatus;
     }
   | {
+      type: "abort_requested";
+    }
+  | {
+      type: "steering_queued";
+      prompt: string;
+    }
+  | {
+      type: "steering_applied";
+      count: number;
+    }
+  | {
+      type: "agent_aborted";
+    }
+  | {
       type: "agent_error";
       message: string;
     }

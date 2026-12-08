@@ -32,7 +32,7 @@ export function createBashTool(
       additionalProperties: false
     },
 
-    async execute(args) {
+    async execute(args, signal) {
       let commandArgs: string[];
 
       switch (args.command) {
@@ -56,6 +56,7 @@ export function createBashTool(
           shell: false,
           timeout: 10000,
           maxBuffer: 64 * 1024,
+          signal,
 
           env: {
             PATH: process.env.PATH ?? "",

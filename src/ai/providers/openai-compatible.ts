@@ -100,7 +100,8 @@ export class OpenAICompatibleProvider
 
   async *stream(
     messages: Message[],
-    tools: ToolDefinition[] = []
+    tools: ToolDefinition[] = [],
+    signal?: AbortSignal
   ): AsyncGenerator<ModelStreamEvent> {
 
     const url =
@@ -132,7 +133,7 @@ export class OpenAICompatibleProvider
         } : {})
       }),
 
-      signal: AbortSignal.timeout(120000)
+      signal: signal ?? AbortSignal.timeout(120000)
     });
 
     if (!response.ok) {
@@ -159,6 +160,8 @@ export class OpenAICompatibleProvider
     let finishReason: string | undefined;
 
     for await (const data of parseSSE(response.body)) {
+      signal?.throwIfAborted();
+      
       if (data === "[DONE]") {
         finished = true;
         break;
@@ -228,14 +231,15 @@ export class OpenAICompatibleProvider
 
   async complete(
     messages: Message[],
-    tools: ToolDefinition[] = []
+    tools: ToolDefinition[] = [],
+    signal?: AbortSignal
   ): Promise<AssistantMessage> {
 
     let content = "";
     const toolCalls: ToolCall[] = [];
 
     for await (
-      const event of this.stream(messages, tools)
+      const event of this.stream(messages, tools, signal)
     ) {
       if (event.type === "text_delta") {
         content += event.text;

@@ -110,6 +110,16 @@ const unsubscribe = agent.events.subscribe(event => {
       );
       break;
 
+    case "agent_aborted":
+      console.log("\n[Agent cancelled]");
+      break;
+
+    case "steering_applied":
+      console.log(
+        `[Steering] Applied ${event.count} messages`
+      );
+      break;
+
     case "agent_error":
       console.error(event.message);
       break;
@@ -125,6 +135,14 @@ const unsubscribe = agent.events.subscribe(event => {
 const rl = createInterface({
   input: process.stdin,
   output: process.stdout
+});
+
+rl.on("SIGINT", () => {
+  if (agent.abort()) {
+    console.log("\n[Abort requested]");
+  } else if (!agent.isRunning) {
+    rl.close();
+  }
 });
 
 console.log("Mini Pi Chat");
@@ -146,8 +164,10 @@ try {
 
     try {
       await agent.run(input);
-    } catch {
-      // Error already reported through EventBus.
+    } catch (error) {
+      if (agent.status !== "aborted") {
+        console.error(error);
+      }
     }
   }
 } finally {

@@ -4,17 +4,31 @@ export type AgentStatus =
   | "thinking"
   | "executing"
   | "completed"
-  | "failed";
+  | "failed"
+  | "aborted";
 
 const transitions: Record<
   AgentStatus,
   AgentStatus[]
 > = {
   idle: ["thinking"],
-  thinking: ["executing", "completed", "failed"],
-  executing: ["thinking", "failed"],
+
+  thinking: [
+    "executing",
+    "completed",
+    "failed",
+    "aborted"
+  ],
+
+  executing: [
+    "thinking",
+    "failed",
+    "aborted"
+  ],
+
   completed: ["thinking"],
-  failed: ["thinking"]
+  failed: ["thinking"],
+  aborted: ["thinking"]
 };
 
 export class AgentState {

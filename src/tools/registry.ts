@@ -66,7 +66,12 @@ export class ToolRegistry {
     );
   }
 
-  async execute(call: ToolCall): Promise<string> {
+  async execute(
+    call: ToolCall,
+    signal?: AbortSignal
+  ): Promise<string> {
+    signal?.throwIfAborted();
+
     const entry = this.tools.get(call.name);
 
     if (!entry) {
@@ -80,6 +85,15 @@ export class ToolRegistry {
       );
     }
 
-    return entry.tool.execute(call.arguments);
+    signal?.throwIfAborted();
+
+    const result = await entry.tool.execute(
+      call.arguments,
+      signal
+    );
+
+    signal?.throwIfAborted();
+
+    return result;
   }
 }

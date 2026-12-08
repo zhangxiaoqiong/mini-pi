@@ -4,6 +4,7 @@ import { randomUUID } from "node:crypto";
 import { AgentState } from "./state.js";
 import type { AgentStatus } from "./state.js";
 import type { AgentEventPayload } from "./events.js";
+import { RunControl } from "./control.js";
 
 import {
   MaxTurnsExceededError,
@@ -45,6 +46,48 @@ export class Agent {
 
   private activeRun = false;
   
+  private control: RunControl | undefined;
+
+  private requireControl(): RunControl {
+    if (!this.control) {
+      throw new Error("No active run");
+    }
+
+    return this.control;
+  }
+
+  abort(): boolean {
+    if (
+      !this.activeRun ||
+      !this.control ||
+      !this.state.isRunning ||
+      this.control.signal.aborted
+    ) {
+      return false;
+    }
+
+    this.control.abort();
+
+    this.emit({
+      type: "abort_requested"
+    });
+
+    return true;
+  }
+
+  steer(prompt: string): void {
+    if (!this.activeRun || !this.state.isRunning) {
+      throw new Error("No active run");
+    }
+
+    this.requireControl().steer(prompt);
+
+    this.emit({
+      type: "steering_queued",
+      prompt
+    });
+  }
+
   private readonly registry: ToolRegistry;
 
   constructor(
@@ -85,9 +128,12 @@ export class Agent {
     for await (
       const event of this.provider.stream(
         this.getMessages(),
-        this.registry.list()
+        this.registry.list(),
+        this.requireControl().signal
       )
     ) {
+      this.requireControl().check();
+
       switch (event.type) {
         case "text_delta":
           content += event.text;
@@ -104,6 +150,8 @@ export class Agent {
           break;
       }
     }
+
+    this.requireControl().check();
 
     const response: AssistantMessage = {
       role: "assistant",
@@ -136,9 +184,14 @@ export class Agent {
     let isError = false;
 
     try {
-      content = await this.registry.execute(call);
+      content = await this.registry.execute(
+        call,
+        this.requireControl().signal
+      );
 
     } catch (error) {
+      this.requireControl().check();
+
       isError = true;
 
       content = JSON.stringify({
@@ -166,13 +219,18 @@ export class Agent {
 
   // Core agent loop.
   private async loop(): Promise<AssistantMessage> {
+    const control = this.requireControl();
+
     for (
       let turn = 1;
       turn <= this.maxTurns;
       turn++
     ) {
-      const start = Date.now();
+      control.check();
+
       this.turnId = `${this.runId}:${turn}`;
+
+      const start = Date.now();
 
       let toolCallCount = 0;
 
@@ -188,21 +246,26 @@ export class Agent {
           maxTurns: this.maxTurns
         });
 
+        control.check();
+
         const response = await this.callModel();
+
+        control.check();
 
         const calls = response.toolCalls ?? [];
 
         toolCallCount = calls.length;
 
-        // No tool calls: the agent has finished.
         if (calls.length === 0) {
-          status = "completed";
+          if (this.applySteering()) {
+            status = "continue";
+            continue;
+          }
 
+          status = "completed";
           return response;
         }
 
-        // Do not execute tools if there is no
-        // remaining turn to process their results.
         if (turn === this.maxTurns) {
           throw new MaxTurnsExceededError(
             this.maxTurns
@@ -211,9 +274,15 @@ export class Agent {
 
         this.transition("executing");
 
+        control.check();
+
         await this.executeBatch(calls);
 
+        control.check();
+
         this.transition("thinking");
+
+        this.applySteering();
 
         status = "continue";
 
@@ -230,7 +299,6 @@ export class Agent {
 
     throw new MaxTurnsExceededError(this.maxTurns);
   }
-
 
   private emit(event: AgentEventPayload): void {
     this.events.emit({
@@ -265,6 +333,7 @@ export class Agent {
   }
 
 
+ 
   async run(prompt: string): Promise<AssistantMessage> {
     if (this.activeRun) {
       throw new AgentBusyError();
@@ -274,16 +343,21 @@ export class Agent {
     this.runId = randomUUID();
     this.turnId = undefined;
 
+    const control = new RunControl();
+    this.control = control;
+
     const start = Date.now();
     const checkpoint = this.messages.length;
 
     try {
+      this.transition("thinking");
+
       this.emit({
         type: "agent_start",
         prompt
       });
 
-      this.transition("thinking");
+      control.check();
 
       this.messages.push({
         role: "user",
@@ -292,7 +366,10 @@ export class Agent {
 
       const result = await this.loop();
 
+      control.check();
+
       this.turnId = undefined;
+
       this.transition("completed");
 
       return result;
@@ -300,14 +377,20 @@ export class Agent {
     } catch (error) {
       this.messages.length = checkpoint;
 
-      if (this.state.isRunning) {
-        this.transition("failed");
-      }
+      if (control.signal.aborted) {
+        this.transition("aborted");
 
-      this.emit({
-        type: "agent_error",
-        message: String(error)
-      });
+        this.emit({
+          type: "agent_aborted"
+        });
+      } else {
+        this.transition("failed");
+
+        this.emit({
+          type: "agent_error",
+          message: String(error)
+        });
+      }
 
       throw error;
 
@@ -319,7 +402,9 @@ export class Agent {
           type: "agent_end",
           durationMs: Date.now() - start
         });
+
       } finally {
+        this.control = undefined;
         this.activeRun = false;
       }
     }
@@ -337,6 +422,7 @@ export class Agent {
 
     if (!parallel) {
       for (const call of calls) {
+        this.requireControl().check();
         this.messages.push(
           await this.executeTool(call)
         );
@@ -350,6 +436,7 @@ export class Agent {
       i < calls.length;
       i += maxConcurrency
     ) {
+      this.requireControl().check();
       const batch = calls.slice(
         i,
         i + maxConcurrency
@@ -369,6 +456,28 @@ export class Agent {
     }
   }
 
+  private applySteering(): boolean {
+    const prompts =
+      this.requireControl().drainSteering();
+
+    if (prompts.length === 0) {
+      return false;
+    }
+
+    for (const prompt of prompts) {
+      this.messages.push({
+        role: "user",
+        content: prompt
+      });
+    }
+
+    this.emit({
+      type: "steering_applied",
+      count: prompts.length
+    });
+
+    return true;
+  }
 
   getMessages(): Message[] {
     return structuredClone(this.messages);

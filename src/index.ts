@@ -18,6 +18,16 @@ import { createBashTool } from "./tools/bash.js";
 
 import { multiplyTool } from "./tools/multiply.js";
 
+import { SessionStore } from "./session/store.js";
+
+import type {
+  SessionData
+} from "./session/types.js";
+
+import type {
+  AgentEvent
+} from "./agent/events.js";
+
 const apiKey = process.env.LLM_API_KEY;
 const baseURL = process.env.LLM_BASE_URL;
 const model = process.env.LLM_MODEL;
@@ -40,30 +50,49 @@ const workspaceRoot = path.resolve(
 
 const workspace = new Workspace(workspaceRoot);
 
-const agent = new Agent(
-  provider,
-  [
-    multiplyTool,
-    createReadTool(workspace),
-    createWriteTool(workspace),
-    createEditTool(workspace),
-    createBashTool(workspaceRoot)
-  ],
-  {
-    maxTurns: 10,
+const systemPrompt =
+  "You are Mini Pi, a coding assistant. " +
+  "Use tools to inspect and modify files. " +
+  "All file paths are relative to the workspace. " +
+  "Read existing files before editing. " +
+  "Never claim an action succeeded " +
+  "without a successful tool result.";
 
-    systemPrompt:
-      "You are Mini Pi, a coding assistant. " +
-      "Use tools to inspect and modify files. " +
-      "All file paths are relative to the workspace. " +
-      "Read existing files before editing. " +
-      "Never claim an action succeeded " +
-      "without a successful tool result."
-  }
+const store = new SessionStore(
+  path.resolve(
+    process.cwd(),
+    ".mini-pi",
+    "sessions"
+  )
 );
 
+function createAgent(
+  session: SessionData
+): Agent {
+  return new Agent(
+    provider,
+    [
+      multiplyTool,
+      createReadTool(workspace),
+      createWriteTool(workspace),
+      createEditTool(workspace),
+      createBashTool(workspaceRoot)
+    ],
+    {
+      maxTurns: 10,
+      sessionId: session.header.sessionId,
+      initialMessages: session.messages
+    }
+  );
+}
 
-const unsubscribe = agent.events.subscribe(event => {
+const initialSession = await store.create(
+  systemPrompt
+);
+
+let agent = createAgent(initialSession);
+
+function handleEvent(event: AgentEvent): void {
   switch (event.type) {
     case "model_start":
       console.log(`\n[Model] ${event.model}`);
@@ -102,7 +131,7 @@ const unsubscribe = agent.events.subscribe(event => {
         `${event.durationMs}ms`
       );
       break;
-    
+
     case "state_change":
       console.log(
         `[State][${event.runId.slice(0, 8)}] ` +
@@ -146,7 +175,31 @@ const unsubscribe = agent.events.subscribe(event => {
       );
       break;
   }
-});
+}
+
+let unsubscribe =
+  agent.events.subscribe(handleEvent);
+
+function switchSession(
+  session: SessionData
+): void {
+  const nextAgent = createAgent(session);
+
+  unsubscribe();
+
+  agent = nextAgent;
+
+  unsubscribe =
+    agent.events.subscribe(handleEvent);
+
+  console.log(
+    `[Session] ${agent.sessionId}`
+  );
+
+  console.log(
+    `[History] ${session.messages.length} messages`
+  );
+}
 
 const rl = createInterface({
   input: process.stdin,
@@ -162,7 +215,14 @@ rl.on("SIGINT", () => {
 });
 
 console.log("Mini Pi Chat");
-console.log("Type /exit to quit.");
+
+console.log(
+  `[Session] ${agent.sessionId}`
+);
+
+console.log(
+  "Commands: /new, /sessions, /resume <id>, /exit"
+);
 
 try {
   while (true) {
@@ -170,22 +230,123 @@ try {
       await rl.question("\nYou > ")
     ).trim();
 
-    if (input === "/exit") {
-      break;
-    }
-
     if (!input) {
       continue;
     }
 
+    if (input === "/exit") {
+      break;
+    }
+
+    try {
+      // Create a new session.
+      if (input === "/new") {
+        const session = await store.create(
+          systemPrompt
+        );
+
+        switchSession(session);
+        continue;
+      }
+
+      // List saved sessions.
+      if (input === "/sessions") {
+        const sessions = await store.list();
+
+        console.log("Saved sessions:");
+
+        for (const id of sessions) {
+          console.log(
+            `${id === agent.sessionId ? "*" : " "} ${id}`
+          );
+        }
+
+        continue;
+      }
+
+      // Resume an existing session.
+      if (input.startsWith("/resume ")) {
+        const sessionId = input
+          .slice("/resume ".length)
+          .trim();
+
+        const session =
+          await store.load(sessionId);
+
+        switchSession(session);
+        continue;
+      }
+
+      if (input.startsWith("/")) {
+        console.log("Unknown command");
+        continue;
+      }
+
+    } catch (error) {
+      console.error(
+        "[Session Error]", error
+      );
+
+      continue;
+    }
+
+    const startIndex =
+      agent.getMessages().length;
+
+    let runId: string | undefined;
+
+    const stopTracking =
+      agent.events.subscribe(event => {
+        if (event.type === "agent_start") {
+          runId = event.runId;
+        }
+      });
+
     try {
       await agent.run(input);
+
     } catch (error) {
       if (agent.status !== "aborted") {
         console.error(error);
       }
+
+      continue;
+
+    } finally {
+      stopTracking();
+    }
+
+    // Persist only successfully completed runs.
+    const newMessages = agent
+      .getMessages()
+      .slice(startIndex);
+
+    try {
+      await store.appendRun(
+        agent.sessionId,
+        startIndex,
+        newMessages,
+        runId
+      );
+
+      console.log(
+        `[Session Saved] +${newMessages.length} messages`
+      );
+
+    } catch (error) {
+      console.error(
+        "[Persistence Error]", error
+      );
+
+      console.error(
+        "The session may be incomplete. " +
+        "Stopping to avoid inconsistent history."
+      );
+
+      break;
     }
   }
+
 } finally {
   rl.close();
   unsubscribe();

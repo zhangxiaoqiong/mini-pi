@@ -31,6 +31,8 @@ export interface AgentOptions {
   maxTurns?: number;
   systemPrompt?: string;
   context?: Partial<ContextConfig>;
+  sessionId?: string;
+  initialMessages?: Message[];
 }
 
 export class Agent {
@@ -40,7 +42,7 @@ export class Agent {
 
   private readonly maxTurns: number;
 
-  readonly sessionId = randomUUID();
+  readonly sessionId: string;
 
   private readonly state = new AgentState();
 
@@ -103,6 +105,7 @@ export class Agent {
     options: AgentOptions = {}
   ){
     this.registry = new ToolRegistry(tools);
+    this.sessionId = options.sessionId ?? randomUUID();
     this.maxTurns = options.maxTurns ?? 10;
 
     this.contextBuilder = new ContextBuilder({
@@ -120,14 +123,32 @@ export class Agent {
       throw new Error("maxTurns must be a positive integer");
     }
 
-    this.messages = [
-      {
-        role: "system",
-        content:
-          options.systemPrompt ??
-          "You are Mini Pi. Use tools when necessary."
+    
+    if (options.initialMessages !== undefined) {
+      if (
+        options.initialMessages.length === 0 ||
+        options.initialMessages[0]?.role !== "system"
+      ) {
+        throw new Error(
+          "Invalid initial message history"
+        );
       }
-    ];
+
+      this.messages = structuredClone(
+        options.initialMessages
+      );
+
+    } else {
+      this.messages = [
+        {
+          role: "system",
+          content:
+            options.systemPrompt ??
+            "You are Mini Pi. Use tools when necessary."
+        }
+      ];
+    }
+
   }
 
   // Invoke the model and collect streaming events.

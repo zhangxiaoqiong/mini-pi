@@ -1,33 +1,17 @@
 
 import { createInterface } from "node:readline/promises";
 
-import { mkdir } from "node:fs/promises";
-
-import { Agent } from "./agent/agent.js";
-
 import {
   OpenAICompatibleProvider
 } from "./ai/providers/openai-compatible.js";
 
-import path from "node:path";
+import {
+  AgentHarness
+} from "./harness/harness.js";
 
-import { Workspace } from "./tools/workspace.js";
-
-import { createReadTool } from "./tools/read.js";
-import { createWriteTool } from "./tools/write.js";
-import { createEditTool } from "./tools/edit.js";
-import { createBashTool } from "./tools/bash.js";
-
-import { multiplyTool } from "./tools/multiply.js";
-
-import { ArtifactStore } from "./context/offload.js";
-import { createArtifactTool } from "./tools/artifact.js";
-
-import { SessionStore } from "./session/store.js";
-
-import type {
-  SessionData
-} from "./session/types.js";
+import {
+  createHarnessConfig
+} from "./harness/config.js";
 
 import type {
   AgentEvent
@@ -47,81 +31,12 @@ const provider = new OpenAICompatibleProvider({
   model
 });
 
+const config = createHarnessConfig();
 
-const systemPrompt =
-  "You are Mini Pi, a coding assistant. " +
-  "Use tools to inspect and modify files. " +
-  "All file paths are relative to the workspace. " +
-  "Read existing files before editing. " +
-  "Never claim an action succeeded " +
-  "without a successful tool result.";
-
-const store = new SessionStore(
-  path.resolve(
-    process.cwd(),
-    ".mini-pi",
-    "sessions"
-  )
+const harness = new AgentHarness(
+  provider,
+  config
 );
-
-async function createAgent(
-  session: SessionData
-): Promise<Agent> {
-
-  const id = session.header.sessionId;
-
-  if (!/^[a-zA-Z0-9_-]{1,80}$/.test(id)) {
-    throw new Error("Invalid session ID");
-  }
-
-  const root = path.resolve(
-    process.cwd(),
-    ".mini-pi"
-  );
-
-  const workspaceRoot = path.join(
-    root,
-    "workspaces",
-    id
-  );
-
-  await mkdir(workspaceRoot, {
-    recursive: true,
-    mode: 0o700
-  });
-
-  const workspace = new Workspace(
-    workspaceRoot
-  );
-
-  const artifactStore = new ArtifactStore(
-    path.join(root, "artifacts", id)
-  );
-
-  return new Agent(
-    provider,
-    [
-      multiplyTool,
-      createReadTool(workspace),
-      createWriteTool(workspace),
-      createEditTool(workspace),
-      createBashTool(workspaceRoot),
-      createArtifactTool(artifactStore)
-    ],
-    {
-      maxTurns: 10,
-      sessionId: id,
-      initialMessages: session.messages,
-      artifactStore
-    }
-  );
-}
-
-const initialSession = await store.create(
-  systemPrompt
-);
-
-let agent = await createAgent(initialSession);
 
 function handleEvent(event: AgentEvent): void {
   switch (event.type) {
@@ -215,47 +130,31 @@ function handleEvent(event: AgentEvent): void {
   }
 }
 
-let unsubscribe =
-  agent.events.subscribe(handleEvent);
+const unsubscribe = harness.subscribe(handleEvent);
 
-async function switchSession(
-  session: SessionData
-): Promise<void> {
-  const nextAgent = await createAgent(session);
-
-  unsubscribe();
-
-  agent = nextAgent;
-
-  unsubscribe =
-    agent.events.subscribe(handleEvent);
-
-  console.log(
-    `[Session] ${agent.sessionId}`
-  );
-
-  console.log(
-    `[History] ${session.messages.length} messages`
-  );
-}
+await harness.newSession();
 
 const rl = createInterface({
   input: process.stdin,
   output: process.stdout
 });
 
+let exiting = false;
+
 rl.on("SIGINT", () => {
-  if (agent.abort()) {
+  if (harness.abort()) {
     console.log("\n[Abort requested]");
-  } else if (!agent.isRunning) {
+
+  } else if (!harness.isBusy) {
+    exiting = true;
     rl.close();
   }
 });
 
-console.log("Mini Pi Chat");
+console.log("Mini Pi Harness");
 
 console.log(
-  `[Session] ${agent.sessionId}`
+  `[Session] ${harness.sessionId}`
 );
 
 console.log(
@@ -264,151 +163,83 @@ console.log(
 );
 
 try {
-  while (true) {
-    const input = (
-      await rl.question("\nYou > ")
-    ).trim();
+  while (!exiting) {
+    let input: string;
 
-    if (!input) {
-      continue;
+    try {
+      input = (
+        await rl.question("\nYou > ")
+      ).trim();
+
+    } catch (error) {
+      if (exiting) break;
+      throw error;
     }
+
+    if (!input) continue;
 
     if (input === "/exit") {
       break;
     }
 
     try {
-      // Create a new session.
       if (input === "/new") {
-        const session = await store.create(
-          systemPrompt
-        );
+        const id = await harness.newSession();
 
-        await switchSession(session);
-        continue;
-      }
+        console.log(`[Session] ${id}`);
 
-      // List saved sessions.
-      if (input === "/sessions") {
-        const sessions = await store.list();
-
-        console.log("Saved sessions:");
+      } else if (input === "/sessions") {
+        const sessions =
+          await harness.listSessions();
 
         for (const id of sessions) {
           console.log(
-            `${id === agent.sessionId ? "*" : " "} ${id}`
+            `${id === harness.sessionId ? "*" : " "} ${id}`
           );
         }
 
-        continue;
-      }
-
-      // Resume an existing session.
-      if (input.startsWith("/resume ")) {
-        const sessionId = input
-          .slice("/resume ".length)
-          .trim();
-
-        const session =
-          await store.load(sessionId);
-
-        await switchSession(session);
-        continue;
-      }
-
-      // Recover a session with an incomplete tail.
-      if (input.startsWith("/recover ")) {
-        const id = input
-          .slice("/recover ".length)
-          .trim();
-
-        if (id === agent.sessionId) {
-          throw new Error(
-            "Switch to another session before recovery"
-          );
-        }
-
-        const result = await store.recover(id);
-
-        console.log(
-          "[Recovery]",
-          JSON.stringify(result, null, 2)
+      } else if (input.startsWith("/resume ")) {
+        await harness.resume(
+          input.slice(8).trim()
         );
 
-        continue;
-      }
+        console.log(
+          `[Session] ${harness.sessionId}`
+        );
 
-      if (input.startsWith("/")) {
+      } else if (input.startsWith("/recover ")) {
+        const result = await harness.recover(
+          input.slice(9).trim()
+        );
+
+        console.log("[Recovery]", result);
+
+      } else if (input.startsWith("/")) {
         console.log("Unknown command");
-        continue;
-      }
 
-    } catch (error) {
-      console.error(
-        "[Session Error]", error
-      );
+      } else {
+        // Run errors are handled separately: only an
+        // abort of THIS run stays quiet. Command errors
+        // below never depend on the agent's last status.
+        try {
+          await harness.run(input);
 
-      continue;
-    }
+          console.log("[Session Saved]");
 
-    const startIndex =
-      agent.getMessages().length;
-
-    let runId: string | undefined;
-
-    const stopTracking =
-      agent.events.subscribe(event => {
-        if (event.type === "agent_start") {
-          runId = event.runId;
+        } catch (error) {
+          if (harness.status !== "aborted") {
+            console.error(error);
+          }
         }
-      });
-
-    try {
-      await agent.run(input);
-
-    } catch (error) {
-      if (agent.status !== "aborted") {
-        console.error(error);
       }
 
-      continue;
-
-    } finally {
-      stopTracking();
-    }
-
-    // Persist only successfully completed runs.
-    const newMessages = agent
-      .getMessages()
-      .slice(startIndex);
-
-    try {
-      await store.appendRun(
-        agent.sessionId,
-        startIndex,
-        newMessages,
-        runId
-      );
-
-      console.log(
-        `[Session Saved] +${newMessages.length} messages`
-      );
-
     } catch (error) {
-      console.error(
-        "[Persistence Error]", error
-      );
-
-      console.error(
-        "The session may be incomplete. " +
-        "Stopping to avoid inconsistent history."
-      );
-
-      break;
+      console.error("[Session Error]", error);
     }
   }
 
 } finally {
   rl.close();
   unsubscribe();
+  harness.dispose();
 }

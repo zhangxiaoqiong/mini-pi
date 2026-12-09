@@ -8,6 +8,13 @@ import { RunControl } from "./control.js";
 import { ContextBuilder } from "../context/builder.js";
 import type { ContextConfig } from "../context/types.js";
 
+import { ContextCompactor } from "../context/compaction.js";
+
+import {
+  ArtifactStore,
+  ToolResultOffloader
+} from "../context/offload.js";
+
 import {
   MaxTurnsExceededError,
   AgentBusyError
@@ -33,6 +40,7 @@ export interface AgentOptions {
   context?: Partial<ContextConfig>;
   sessionId?: string;
   initialMessages?: Message[];
+  artifactStore?: ArtifactStore;
 }
 
 export class Agent {
@@ -97,6 +105,8 @@ export class Agent {
 
   private readonly contextBuilder: ContextBuilder;
 
+  private readonly compactor?: ContextCompactor;
+
   private currentRunStart = 0;
 
   constructor(
@@ -115,6 +125,16 @@ export class Agent {
 
       ...options.context
     });
+
+    if (options.artifactStore) {
+      this.compactor = new ContextCompactor(
+        this.contextBuilder,
+        provider,
+        new ToolResultOffloader(
+          options.artifactStore
+        )
+      );
+    }
 
     if (
       !Number.isSafeInteger(this.maxTurns) ||
@@ -163,11 +183,32 @@ export class Agent {
 
     const tools = this.registry.list();
 
-    const context = this.contextBuilder.build(
-      this.getMessages(),
-      tools,
-      this.currentRunStart
-    );
+    const context = this.compactor
+      ? await this.compactor.build(
+          this.getMessages(),
+          tools,
+          this.currentRunStart,
+          this.requireControl().signal
+        )
+
+      : {
+          ...this.contextBuilder.build(
+            this.getMessages(),
+            tools,
+            this.currentRunStart
+          ),
+          compacted: false
+        };
+
+    this.requireControl().check();
+
+    if (context.compacted) {
+      this.emit({
+        type: "context_compacted",
+        estimatedTokens:
+          context.stats.estimatedInputTokens
+      });
+    }
 
     this.emit({
       type: "context_built",

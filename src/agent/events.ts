@@ -71,6 +71,10 @@ export type AgentEventPayload =
       stats: ContextStats;
     }
   | {
+      type: "context_compacted";
+      estimatedTokens: number;
+    }
+  | {
       type: "agent_error";
       message: string;
     }

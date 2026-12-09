@@ -1,6 +1,8 @@
 
 import { createInterface } from "node:readline/promises";
 
+import { mkdir } from "node:fs/promises";
+
 import { Agent } from "./agent/agent.js";
 
 import {
@@ -17,6 +19,9 @@ import { createEditTool } from "./tools/edit.js";
 import { createBashTool } from "./tools/bash.js";
 
 import { multiplyTool } from "./tools/multiply.js";
+
+import { ArtifactStore } from "./context/offload.js";
+import { createArtifactTool } from "./tools/artifact.js";
 
 import { SessionStore } from "./session/store.js";
 
@@ -43,13 +48,6 @@ const provider = new OpenAICompatibleProvider({
 });
 
 
-const workspaceRoot = path.resolve(
-  process.cwd(),
-  "workspace"
-);
-
-const workspace = new Workspace(workspaceRoot);
-
 const systemPrompt =
   "You are Mini Pi, a coding assistant. " +
   "Use tools to inspect and modify files. " +
@@ -66,9 +64,40 @@ const store = new SessionStore(
   )
 );
 
-function createAgent(
+async function createAgent(
   session: SessionData
-): Agent {
+): Promise<Agent> {
+
+  const id = session.header.sessionId;
+
+  if (!/^[a-zA-Z0-9_-]{1,80}$/.test(id)) {
+    throw new Error("Invalid session ID");
+  }
+
+  const root = path.resolve(
+    process.cwd(),
+    ".mini-pi"
+  );
+
+  const workspaceRoot = path.join(
+    root,
+    "workspaces",
+    id
+  );
+
+  await mkdir(workspaceRoot, {
+    recursive: true,
+    mode: 0o700
+  });
+
+  const workspace = new Workspace(
+    workspaceRoot
+  );
+
+  const artifactStore = new ArtifactStore(
+    path.join(root, "artifacts", id)
+  );
+
   return new Agent(
     provider,
     [
@@ -76,12 +105,14 @@ function createAgent(
       createReadTool(workspace),
       createWriteTool(workspace),
       createEditTool(workspace),
-      createBashTool(workspaceRoot)
+      createBashTool(workspaceRoot),
+      createArtifactTool(artifactStore)
     ],
     {
       maxTurns: 10,
-      sessionId: session.header.sessionId,
-      initialMessages: session.messages
+      sessionId: id,
+      initialMessages: session.messages,
+      artifactStore
     }
   );
 }
@@ -90,7 +121,7 @@ const initialSession = await store.create(
   systemPrompt
 );
 
-let agent = createAgent(initialSession);
+let agent = await createAgent(initialSession);
 
 function handleEvent(event: AgentEvent): void {
   switch (event.type) {
@@ -165,6 +196,13 @@ function handleEvent(event: AgentEvent): void {
       break;
     }
 
+    case "context_compacted":
+      console.log(
+        `[Compaction] context compressed to ` +
+        `~${event.estimatedTokens} tokens`
+      );
+      break;
+
     case "agent_error":
       console.error(event.message);
       break;
@@ -180,10 +218,10 @@ function handleEvent(event: AgentEvent): void {
 let unsubscribe =
   agent.events.subscribe(handleEvent);
 
-function switchSession(
+async function switchSession(
   session: SessionData
-): void {
-  const nextAgent = createAgent(session);
+): Promise<void> {
+  const nextAgent = await createAgent(session);
 
   unsubscribe();
 
@@ -221,7 +259,8 @@ console.log(
 );
 
 console.log(
-  "Commands: /new, /sessions, /resume <id>, /exit"
+  "Commands: /new, /sessions, /resume <id>, " +
+  "/recover <id>, /exit"
 );
 
 try {
@@ -245,7 +284,7 @@ try {
           systemPrompt
         );
 
-        switchSession(session);
+        await switchSession(session);
         continue;
       }
 
@@ -273,7 +312,29 @@ try {
         const session =
           await store.load(sessionId);
 
-        switchSession(session);
+        await switchSession(session);
+        continue;
+      }
+
+      // Recover a session with an incomplete tail.
+      if (input.startsWith("/recover ")) {
+        const id = input
+          .slice("/recover ".length)
+          .trim();
+
+        if (id === agent.sessionId) {
+          throw new Error(
+            "Switch to another session before recovery"
+          );
+        }
+
+        const result = await store.recover(id);
+
+        console.log(
+          "[Recovery]",
+          JSON.stringify(result, null, 2)
+        );
+
         continue;
       }
 

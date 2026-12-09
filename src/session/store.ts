@@ -1,13 +1,17 @@
 
 import path from "node:path";
 import { randomUUID } from "node:crypto";
+import { tmpdir } from "node:os";
 
 import {
   mkdir,
   writeFile,
   readFile,
   appendFile,
-  readdir
+  readdir,
+  mkdtemp,
+  rename,
+  rm
 } from "node:fs/promises";
 
 import type {
@@ -268,5 +272,106 @@ export class SessionStore {
       )
       .map(file => file.name.slice(0, -6))
       .sort();
+  }
+
+  async recover(
+    sessionId: string
+  ): Promise<{
+    recovered: boolean;
+    discardedBytes: number;
+    backupPath?: string;
+  }> {
+    const target = this.filePath(sessionId);
+
+    const raw = await readFile(target);
+
+    if (raw.at(-1) === 10) {
+      // A complete-looking file must still validate.
+      await this.load(sessionId);
+
+      return {
+        recovered: false,
+        discardedBytes: 0
+      };
+    }
+
+    const boundary = raw.lastIndexOf(10);
+
+    if (boundary === -1) {
+      throw new Error(
+        "No complete session header available"
+      );
+    }
+
+    const validPrefix = raw.subarray(
+      0,
+      boundary + 1
+    );
+
+    // Validate the prefix before modifying
+    // the original session file.
+    const tempRoot = await mkdtemp(
+      path.join(tmpdir(), "mini-pi-recovery-")
+    );
+
+    try {
+      await writeFile(
+        path.join(tempRoot, `${sessionId}.jsonl`),
+        validPrefix,
+        { mode: 0o600 }
+      );
+
+      await new SessionStore(tempRoot)
+        .load(sessionId);
+
+    } finally {
+      await rm(tempRoot, {
+        recursive: true,
+        force: true
+      });
+    }
+
+    const backupPath =
+      `${target}.${randomUUID()}.bak`;
+
+    const tempPath =
+      `${target}.${randomUUID()}.tmp`;
+
+    // Preserve the complete original bytes.
+    await writeFile(backupPath, raw, {
+      flag: "wx",
+      mode: 0o600
+    });
+
+    try {
+      await writeFile(tempPath, validPrefix, {
+        flag: "wx",
+        mode: 0o600
+      });
+
+      const latest = await readFile(target);
+
+      if (!latest.equals(raw)) {
+        throw new Error(
+          "Session changed during recovery"
+        );
+      }
+
+      await rename(tempPath, target);
+
+    } finally {
+      await rm(tempPath, {
+        force: true
+      });
+    }
+
+    return {
+      recovered: true,
+
+      discardedBytes:
+        raw.length - validPrefix.length,
+
+      backupPath
+    };
   }
 }

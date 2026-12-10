@@ -50,6 +50,8 @@ flowchart TD
 | agent | Agent Loop、状态、事件、任务执行 |
 | tools | 工具定义、注册、校验与执行 |
 | context | 上下文组装、Token 预算、Memory、Compaction |
+| skills | Skill 发现、元数据校验与渐进式披露 |
+| extensions | Extension 注册、生命周期 Hook 与审计 |
 | harness | Session、Skills、Extensions、权限和生命周期 |
 | cli | 命令行输入、输出及交互 |
 | tests | 单元测试、集成测试及回归验证 |
@@ -132,7 +134,32 @@ flowchart TD
 - Agent Evals 与回归测试
 - Git 版本管理
 
-## 10. 实现策略
+## 10. 扩展机制
+
+Mini Pi 的扩展能力分为四层：
+
+| 机制 | 作用 | 当前实现 |
+|---|---|---|
+| Tool | 可执行的函数能力 | Read / Write / Edit / Bash / load_skill |
+| Skill | 专业知识与操作流程 | `.agents/skills/<name>/SKILL.md` |
+| Hook | 执行生命周期拦截与观察 | beforeRun / afterRun / beforeToolCall / afterToolCall |
+| Extension | 注册工具与 Hook 的模块 | 本地 TypeScript 模块 |
+
+Skill 采用渐进式披露：启动时只加载元数据，模型通过 `load_skill` 工具按需获取完整指令。Skill 内容被视为数据，不授予额外权限，也不能覆盖 Runtime 策略。
+
+Hook 分为控制型与观察型：
+
+- 前置 Hook（`beforeRun`、`beforeToolCall`）采用 fail-closed 策略，异常会阻止执行。
+- 后置 Hook（`afterRun`、`afterToolCall`）采用异常隔离策略，观察失败不会改变已完成的执行结果。
+
+当前限制：
+
+- Skill 只支持 Level 1/2（元数据与 SKILL.md），不提供 Level 3 资源访问或脚本执行。
+- Hook 只能拒绝或观察，不支持改写工具参数或工具结果。
+- Extension 作为可信本地代码运行在 Node.js 主进程内，没有插件沙箱。
+- Hook 使用协作式取消与超时；不响应 AbortSignal 的同步阻塞代码仍可能阻塞 Event Loop。
+
+## 11. 实现策略
 
 采用渐进式、项目驱动的开发方式。
 

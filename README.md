@@ -51,16 +51,20 @@ npm start
 ## 项目结构
 
 ```text
+.agents/
+└── skills/   # 项目级 Skill（SKILL.md）
 src/
-├── ai/       # 模型接口与适配
-├── agent/    # Agent Runtime
-├── tools/    # 工具系统
-├── context/  # 上下文工程
-├── harness/  # Agent 运行环境
-├── cli/      # 命令行交互
-└── index.ts  # 程序入口
-tests/        # 自动化测试
-docs/         # 技术文档
+├── ai/         # 模型接口与适配
+├── agent/      # Agent Runtime
+├── tools/      # 工具系统
+├── context/    # 上下文工程
+├── skills/     # Skill 发现与渐进式披露
+├── extensions/ # Extension 与生命周期 Hook
+├── harness/    # Agent 运行环境
+├── cli/        # 命令行交互
+└── index.ts    # 程序入口
+tests/          # 自动化测试
+docs/           # 技术文档
 ```
 
 ## Development

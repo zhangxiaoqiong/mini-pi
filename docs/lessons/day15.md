@@ -94,6 +94,8 @@ Hook 使用 Harness 级 `AbortController` 与协作式超时。超时会通过 `
 - Hook 只能拒绝或观察，不能改写工具参数或工具结果；完整 Middleware 留待后续设计。
 - Extension 是可信本地 TypeScript 代码，运行在 Node.js 主进程内，没有插件沙箱。
 - Hook 已做协作式超时，但同步死循环仍可能阻塞 Event Loop。
+- 超时通过 `Promise.race` 释放控制流，但不会终止仍在运行的 Hook；Hook 必须幂等并响应 `signal`。
+- Session 与 workspace/artifact 目录不在同一事务中；`commitNew()` 失败时仍可能留下空目录。
 - 工具审计以 Agent 事件为主；Hook 层不覆盖 Schema 校验失败和前置 Hook 拒绝的完整审计。
 - Skill 路径检查仍存在检查与读取之间的 TOCTOU 竞态。
 

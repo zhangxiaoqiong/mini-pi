@@ -43,14 +43,9 @@ export class SessionStore {
     );
   }
 
-  async create(
+  prepare(
     systemPrompt: string
-  ): Promise<SessionData> {
-    await mkdir(this.root, {
-      recursive: true,
-      mode: 0o700
-    });
-
+  ): SessionData {
     const systemMessage: SystemMessage = {
       role: "system",
       content: systemPrompt
@@ -64,10 +59,35 @@ export class SessionStore {
       systemMessage
     };
 
-    await writeFile(
-      this.filePath(header.sessionId),
+    return {
+      header,
+      messages: [systemMessage],
+      runs: []
+    };
+  }
 
-      JSON.stringify(header) + "\n",
+  async commitNew(
+    session: SessionData
+  ): Promise<void> {
+    if (
+      session.runs.length !== 0 ||
+      session.messages.length !== 1 ||
+      session.messages[0]?.role !== "system" ||
+      session.messages[0].content !==
+        session.header.systemMessage.content
+    ) {
+      throw new Error("Invalid new session");
+    }
+
+    await mkdir(this.root, {
+      recursive: true,
+      mode: 0o700
+    });
+
+    await writeFile(
+      this.filePath(session.header.sessionId),
+
+      JSON.stringify(session.header) + "\n",
 
       {
         encoding: "utf8",
@@ -75,12 +95,16 @@ export class SessionStore {
         mode: 0o600
       }
     );
+  }
 
-    return {
-      header,
-      messages: [systemMessage],
-      runs: []
-    };
+  async create(
+    systemPrompt: string
+  ): Promise<SessionData> {
+    const session = this.prepare(systemPrompt);
+
+    await this.commitNew(session);
+
+    return session;
   }
 
   async appendRun(

@@ -27,6 +27,16 @@ import { AgentFactory } from "./agent-factory.js";
 import { ResourceLoader } from "./resource-loader.js";
 
 import {
+  ExtensionManager
+} from "../extensions/manager.js";
+
+import type {
+  Extension,
+  RunHookContext,
+  RunOutcome
+} from "../extensions/types.js";
+
+import {
   buildSystemPrompt
 } from "./prompt-builder.js";
 
@@ -34,8 +44,12 @@ export class AgentHarness {
   private readonly store: SessionStore;
   private readonly factory: AgentFactory;
   private readonly loader: ResourceLoader;
+  private readonly extensions: ExtensionManager;
 
   private agent?: Agent;
+
+  private runController?: AbortController;
+  private runAborted = false;
 
   private busy = false;
   private disposed = false;
@@ -48,15 +62,21 @@ export class AgentHarness {
 
   constructor(
     provider: ModelProvider,
-    private readonly config: HarnessConfig
+    private readonly config: HarnessConfig,
+    extensions: Extension[] = []
   ) {
     this.store = new SessionStore(
       path.join(config.dataDir, "sessions")
     );
 
+    this.extensions = new ExtensionManager(
+      extensions
+    );
+
     this.factory = new AgentFactory(
       provider,
-      config
+      config,
+      this.extensions
     );
 
     this.loader = new ResourceLoader(
@@ -126,10 +146,14 @@ export class AgentHarness {
       );
 
       const session =
-        await this.store.create(prompt);
+        this.store.prepare(prompt);
 
       const agent =
         await this.factory.create(session);
+
+      // Commit only after Agent, Skills, and tool
+      // schemas have all validated successfully.
+      await this.store.commitNew(session);
 
       this.bindAgent(agent);
 
@@ -170,6 +194,8 @@ export class AgentHarness {
   async run(
     prompt: string
   ): Promise<AssistantMessage> {
+    this.runAborted = false;
+
     return this.exclusive(async () => {
       const agent = this.agent;
 
@@ -186,7 +212,21 @@ export class AgentHarness {
       const startIndex =
         agent.getMessages().length;
 
+      const controller = new AbortController();
+
+      this.runController = controller;
+
+      const context: RunHookContext = {
+        sessionId: agent.sessionId,
+        prompt,
+        signal: controller.signal
+      };
+
       let runId: string | undefined;
+
+      let outcome: RunOutcome = {
+        status: "failed"
+      };
 
       const stopTracking =
         agent.events.subscribe(event => {
@@ -196,8 +236,25 @@ export class AgentHarness {
         });
 
       try {
-        const result = await agent.run(prompt);
+        await this.extensions.beforeRun(context);
 
+        controller.signal.throwIfAborted();
+
+        let result: AssistantMessage;
+
+        try {
+          result = await agent.run(prompt);
+
+        } catch (error) {
+          if (agent.status === "aborted") {
+            outcome = { status: "aborted" };
+          }
+
+          throw error;
+        }
+
+        // The agent has completed. Finish persistence
+        // even if cancellation arrives now.
         const messages = agent
           .getMessages()
           .slice(startIndex);
@@ -212,13 +269,43 @@ export class AgentHarness {
 
         } catch (error) {
           this.persistenceFailed = true;
+
+          outcome = {
+            status: "persistence_failed"
+          };
+
           throw error;
         }
 
+        outcome = { status: "completed" };
+
         return result;
 
+      } catch (error) {
+        if (
+          controller.signal.aborted &&
+          outcome.status === "failed"
+        ) {
+          outcome = { status: "aborted" };
+        }
+
+        throw error;
+
       } finally {
-        stopTracking();
+        this.runAborted =
+          outcome.status === "aborted";
+
+        try {
+          stopTracking();
+
+          await this.extensions.afterRun(
+            context,
+            outcome
+          );
+
+        } finally {
+          this.runController = undefined;
+        }
       }
     });
   }
@@ -238,7 +325,20 @@ export class AgentHarness {
   }
 
   abort(): boolean {
-    return this.agent?.abort() ?? false;
+    let requested = false;
+
+    if (
+      this.runController &&
+      !this.runController.signal.aborted
+    ) {
+      this.runController.abort();
+      requested = true;
+    }
+
+    const agentAborted =
+      this.agent?.abort() ?? false;
+
+    return requested || agentAborted;
   }
 
   steer(prompt: string): void {
@@ -255,6 +355,10 @@ export class AgentHarness {
 
   get status() {
     return this.agent?.status ?? "idle";
+  }
+
+  get lastRunAborted(): boolean {
+    return this.runAborted;
   }
 
   get isBusy(): boolean {

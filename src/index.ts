@@ -13,6 +13,10 @@ import {
   createHarnessConfig
 } from "./harness/config.js";
 
+import {
+  createAuditExtension
+} from "./extensions/audit.js";
+
 import type {
   AgentEvent
 } from "./agent/events.js";
@@ -35,7 +39,10 @@ const config = createHarnessConfig();
 
 const harness = new AgentHarness(
   provider,
-  config
+  config,
+  [
+    createAuditExtension()
+  ]
 );
 
 function handleEvent(event: AgentEvent): void {
@@ -140,15 +147,35 @@ const rl = createInterface({
 });
 
 let exiting = false;
+let lastInterrupt = 0;
 
 rl.on("SIGINT", () => {
-  if (harness.abort()) {
-    console.log("\n[Abort requested]");
+  const now = Date.now();
 
-  } else if (!harness.isBusy) {
-    exiting = true;
-    rl.close();
+  if (harness.isBusy) {
+    if (now - lastInterrupt < 2000) {
+      console.error(
+        "\n[Forced exit] Session may be incomplete."
+      );
+
+      process.exit(130);
+    }
+
+    lastInterrupt = now;
+
+    harness.abort();
+
+    console.log(
+      "\n[Cancellation requested] " +
+      "Press Ctrl+C again to force exit."
+    );
+
+    return;
   }
+
+  lastInterrupt = 0;
+  exiting = true;
+  rl.close();
 });
 
 console.log("Mini Pi Harness");
@@ -227,9 +254,15 @@ try {
           console.log("[Session Saved]");
 
         } catch (error) {
-          if (harness.status !== "aborted") {
+          if (
+            !harness.lastRunAborted &&
+            harness.status !== "aborted"
+          ) {
             console.error(error);
           }
+
+        } finally {
+          lastInterrupt = 0;
         }
       }
 

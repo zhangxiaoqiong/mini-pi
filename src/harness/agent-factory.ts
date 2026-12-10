@@ -39,6 +39,13 @@ import {
   ArtifactStore
 } from "../context/offload.js";
 
+import { SkillLoader } from "../skills/loader.js";
+import { createSkillTool } from "../tools/skill.js";
+
+import {
+  ExtensionManager
+} from "../extensions/manager.js";
+
 import type {
   HarnessConfig
 } from "./config.js";
@@ -46,7 +53,10 @@ import type {
 export class AgentFactory {
   constructor(
     private readonly provider: ModelProvider,
-    private readonly config: HarnessConfig
+    private readonly config: HarnessConfig,
+
+    private readonly extensions: ExtensionManager =
+      new ExtensionManager()
   ) {}
 
   async create(
@@ -58,16 +68,24 @@ export class AgentFactory {
       throw new Error("Invalid session ID");
     }
 
+    // Load and validate skills before creating any
+    // session-scoped resources.
+    const skillLoader = new SkillLoader(
+      path.join(
+        this.config.projectRoot,
+        ".agents",
+        "skills"
+      ),
+      this.config.projectRoot
+    );
+
+    await skillLoader.load();
+
     const workspaceRoot = path.join(
       this.config.dataDir,
       "workspaces",
       id
     );
-
-    await mkdir(workspaceRoot, {
-      recursive: true,
-      mode: 0o700
-    });
 
     const workspace = new Workspace(
       workspaceRoot
@@ -81,16 +99,32 @@ export class AgentFactory {
       )
     );
 
-    return new Agent(
+    const tools = [
+      multiplyTool,
+      createReadTool(workspace),
+      createWriteTool(workspace),
+      createEditTool(workspace),
+      createBashTool(workspaceRoot),
+      createArtifactTool(artifactStore),
+
+      ...(
+        skillLoader.list().length > 0
+          ? [createSkillTool(skillLoader)]
+          : []
+      ),
+
+      ...this.extensions.getTools()
+    ];
+
+    const wrappedTools = tools.map(
+      tool => this.extensions.wrapTool(tool, id)
+    );
+
+    // The Agent factory validates tool registration
+    // and schemas before any workspace is created.
+    const agent = new Agent(
       this.provider,
-      [
-        multiplyTool,
-        createReadTool(workspace),
-        createWriteTool(workspace),
-        createEditTool(workspace),
-        createBashTool(workspaceRoot),
-        createArtifactTool(artifactStore)
-      ],
+      wrappedTools,
       {
         sessionId: id,
 
@@ -103,5 +137,12 @@ export class AgentFactory {
         artifactStore
       }
     );
+
+    await mkdir(workspaceRoot, {
+      recursive: true,
+      mode: 0o700
+    });
+
+    return agent;
   }
 }

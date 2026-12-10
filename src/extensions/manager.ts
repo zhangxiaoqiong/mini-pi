@@ -9,12 +9,24 @@ import type {
   ToolOutcome
 } from "./types.js";
 
-import { executeHook } from "./execution.js";
+import { executeHook, HOOK_TIMEOUT_MS } from "./execution.js";
 
 export class ExtensionManager {
   private readonly extensions: Extension[];
 
-  constructor(extensions: Extension[] = []) {
+  constructor(
+    extensions: Extension[] = [],
+
+    private readonly hookTimeoutMs: number =
+      HOOK_TIMEOUT_MS
+  ) {
+    if (
+      !Number.isSafeInteger(hookTimeoutMs) ||
+      hookTimeoutMs <= 0
+    ) {
+      throw new Error("Invalid hook timeout");
+    }
+
     const names = new Set<string>();
 
     for (const extension of extensions) {
@@ -49,7 +61,8 @@ export class ExtensionManager {
 
       await executeHook(
         signal => hook({ ...context, signal }),
-        context.signal
+        context.signal,
+        this.hookTimeoutMs
       );
     }
   }
@@ -71,7 +84,9 @@ export class ExtensionManager {
           signal => hook(
             { ...context, signal },
             { ...outcome }
-          )
+          ),
+          undefined,
+          this.hookTimeoutMs
         );
 
       } catch (error) {
@@ -98,7 +113,8 @@ export class ExtensionManager {
           args: structuredClone(context.args),
           signal
         }),
-        context.signal
+        context.signal,
+        this.hookTimeoutMs
       );
     }
   }
@@ -121,7 +137,9 @@ export class ExtensionManager {
               signal
             },
             { ...outcome }
-          )
+          ),
+          undefined,
+          this.hookTimeoutMs
         );
 
       } catch (error) {

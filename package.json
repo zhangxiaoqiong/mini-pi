@@ -3,10 +3,12 @@
   "version": "0.1.0",
   "description": "A lightweight and extensible AI Agent harness",
   "scripts": {
+    "predev": "npm run build",
     "dev": "tsx --env-file=.env src/index.ts",
     "check": "tsc --noEmit",
     "build": "tsc",
     "start": "node --env-file=.env dist/index.js",
+    "pretest": "npm run build",
     "test": "tsx --test tests/*.test.ts",
     "check:test": "tsc -p tsconfig.test.json"
   },
@@ -29,7 +31,9 @@
   },
   "private": true,
   "dependencies": {
+    "@modelcontextprotocol/sdk": "1.32.2",
     "ajv": "^8.20.0",
-    "yaml": "^2.9.1"
+    "yaml": "^2.9.1",
+    "zod": "3.25.76"
   }
 }

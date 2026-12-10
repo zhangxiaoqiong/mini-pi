@@ -1,5 +1,9 @@
 
-import { createInterface } from "node:readline/promises";
+import path from "node:path";
+
+import {
+  createInterface
+} from "node:readline/promises";
 
 import {
   OpenAICompatibleProvider
@@ -16,6 +20,14 @@ import {
 import {
   createAuditExtension
 } from "./extensions/audit.js";
+
+import {
+  McpConnection
+} from "./mcp/client.js";
+
+import {
+  PermissionEngine
+} from "./security/permissions.js";
 
 import type {
   AgentEvent
@@ -37,13 +49,59 @@ const provider = new OpenAICompatibleProvider({
 
 const config = createHarnessConfig();
 
-const harness = new AgentHarness(
-  provider,
-  config,
-  [
-    createAuditExtension()
-  ]
-);
+const mcp = new McpConnection({
+  id: "stats",
+
+  command: process.execPath,
+
+  args: [
+    path.join(
+      config.projectRoot,
+      "dist",
+      "mcp",
+      "demo-server.js"
+    )
+  ],
+
+  cwd: config.projectRoot,
+
+  allowedTools: [{
+    remoteName: "calculate_mean",
+
+    description:
+      "Calculate the arithmetic mean of numbers.",
+
+    parameters: {
+      type: "object",
+
+      properties: {
+        values: {
+          type: "array",
+          items: { type: "number" },
+          minItems: 1,
+          maxItems: 1000
+        }
+      },
+
+      required: ["values"],
+      additionalProperties: false
+    }
+  }]
+});
+
+const permissions = new PermissionEngine({
+  multiply: "allow",
+  read: "allow",
+  write: "allow",
+  edit: "allow",
+
+  bash: "allow",
+
+  read_artifact: "allow",
+  load_skill: "allow",
+
+  mcp_stats_calculate_mean: "allow"
+});
 
 function handleEvent(event: AgentEvent): void {
   switch (event.type) {
@@ -137,28 +195,52 @@ function handleEvent(event: AgentEvent): void {
   }
 }
 
-const unsubscribe = harness.subscribe(handleEvent);
+type CliInterface = ReturnType<
+  typeof createInterface
+>;
 
-await harness.newSession();
+let harness: AgentHarness | undefined;
+let cli: CliInterface | undefined;
+let unsubscribe: (() => void) | undefined;
 
-const rl = createInterface({
-  input: process.stdin,
-  output: process.stdout
-});
-
+let starting = true;
 let exiting = false;
 let lastInterrupt = 0;
 
-rl.on("SIGINT", () => {
+function forceExit(): never {
+  console.error(
+    "\n[Forced exit] Session may be incomplete."
+  );
+
+  mcp.forceKill();
+
+  process.exit(130);
+}
+
+function handleInterrupt(): void {
   const now = Date.now();
 
-  if (harness.isBusy) {
+  if (starting) {
     if (now - lastInterrupt < 2000) {
-      console.error(
-        "\n[Forced exit] Session may be incomplete."
-      );
+      forceExit();
+    }
 
-      process.exit(130);
+    lastInterrupt = now;
+    exiting = true;
+
+    void mcp.close().catch(() => {});
+
+    console.log(
+      "\n[Cancellation requested] " +
+      "Press Ctrl+C again to force exit."
+    );
+
+    return;
+  }
+
+  if (harness?.isBusy) {
+    if (now - lastInterrupt < 2000) {
+      forceExit();
     }
 
     lastInterrupt = now;
@@ -175,104 +257,209 @@ rl.on("SIGINT", () => {
 
   lastInterrupt = 0;
   exiting = true;
-  rl.close();
-});
+  cli?.close();
+}
 
-console.log("Mini Pi Harness");
+function handleTermination(): void {
+  exiting = true;
+  harness?.abort();
 
-console.log(
-  `[Session] ${harness.sessionId}`
-);
+  if (starting) {
+    void mcp.close().catch(() => {});
+  }
 
-console.log(
-  "Commands: /new, /sessions, /resume <id>, " +
-  "/recover <id>, /exit"
-);
+  cli?.close();
 
-try {
-  while (!exiting) {
-    let input: string;
+  const timer = setTimeout(() => {
+    console.error(
+      "\n[Forced exit] Shutdown timed out."
+    );
 
-    try {
-      input = (
-        await rl.question("\nYou > ")
-      ).trim();
+    mcp.forceKill();
 
-    } catch (error) {
-      if (exiting) break;
+    process.exit(143);
+  }, 15000);
+
+  timer.unref();
+}
+
+async function main(): Promise<void> {
+  const onExit = () => mcp.forceKill();
+
+  process.on("SIGINT", handleInterrupt);
+  process.on("SIGTERM", handleTermination);
+  process.once("exit", onExit);
+
+  try {
+    await mcp.connect();
+
+    const mcpTools = await mcp.getTools();
+
+    const agentHarness = new AgentHarness(
+      provider,
+      config,
+      [
+        createAuditExtension(),
+
+        permissions.asExtension(),
+
+        {
+          name: "statistics-mcp",
+          tools: mcpTools
+        }
+      ]
+    );
+
+    harness = agentHarness;
+
+    unsubscribe =
+      agentHarness.subscribe(handleEvent);
+
+    await agentHarness.newSession();
+
+    const cliInterface = createInterface({
+      input: process.stdin,
+      output: process.stdout
+    });
+
+    cli = cliInterface;
+
+    // Readline consumes Ctrl+C once it owns the
+    // terminal, so move SIGINT handling from the
+    // process to the interface at this point.
+    cliInterface.on("SIGINT", handleInterrupt);
+    process.removeListener("SIGINT", handleInterrupt);
+
+    starting = false;
+
+    console.log("Mini Pi Harness");
+
+    console.log(
+      `[Session] ${agentHarness.sessionId}`
+    );
+
+    console.log(
+      "Commands: /new, /sessions, /resume <id>, " +
+      "/recover <id>, /exit"
+    );
+
+    while (!exiting) {
+      let input: string;
+
+      try {
+        input = (
+          await cliInterface.question("\nYou > ")
+        ).trim();
+
+      } catch (error) {
+        if (exiting) break;
+        throw error;
+      }
+
+      if (!input) continue;
+
+      if (input === "/exit") {
+        break;
+      }
+
+      try {
+        if (input === "/new") {
+          const id =
+            await agentHarness.newSession();
+
+          console.log(`[Session] ${id}`);
+
+        } else if (input === "/sessions") {
+          const sessions =
+            await agentHarness.listSessions();
+
+          for (const id of sessions) {
+            console.log(
+              `${id === agentHarness.sessionId ? "*" : " "} ${id}`
+            );
+          }
+
+        } else if (input.startsWith("/resume ")) {
+          await agentHarness.resume(
+            input.slice(8).trim()
+          );
+
+          console.log(
+            `[Session] ${agentHarness.sessionId}`
+          );
+
+        } else if (input.startsWith("/recover ")) {
+          const result =
+            await agentHarness.recover(
+              input.slice(9).trim()
+            );
+
+          console.log("[Recovery]", result);
+
+        } else if (input.startsWith("/")) {
+          console.log("Unknown command");
+
+        } else {
+          // Run errors are handled separately: only
+          // an abort of THIS run stays quiet.
+          try {
+            await agentHarness.run(input);
+
+            console.log("[Session Saved]");
+
+          } catch (error) {
+            if (
+              !agentHarness.lastRunAborted &&
+              agentHarness.status !== "aborted"
+            ) {
+              console.error(error);
+            }
+
+          } finally {
+            lastInterrupt = 0;
+          }
+        }
+
+      } catch (error) {
+        console.error("[Session Error]", error);
+      }
+    }
+
+  } catch (error) {
+    if (!exiting) {
       throw error;
     }
 
-    if (!input) continue;
+  } finally {
+    starting = false;
 
-    if (input === "/exit") {
-      break;
+    try {
+      cli?.close();
+    } catch {
+      // The interface may already be closed.
+    }
+
+    unsubscribe?.();
+
+    try {
+      harness?.dispose();
+    } catch (error) {
+      console.error("[Harness] Dispose failed", error);
     }
 
     try {
-      if (input === "/new") {
-        const id = await harness.newSession();
-
-        console.log(`[Session] ${id}`);
-
-      } else if (input === "/sessions") {
-        const sessions =
-          await harness.listSessions();
-
-        for (const id of sessions) {
-          console.log(
-            `${id === harness.sessionId ? "*" : " "} ${id}`
-          );
-        }
-
-      } else if (input.startsWith("/resume ")) {
-        await harness.resume(
-          input.slice(8).trim()
-        );
-
-        console.log(
-          `[Session] ${harness.sessionId}`
-        );
-
-      } else if (input.startsWith("/recover ")) {
-        const result = await harness.recover(
-          input.slice(9).trim()
-        );
-
-        console.log("[Recovery]", result);
-
-      } else if (input.startsWith("/")) {
-        console.log("Unknown command");
-
-      } else {
-        // Run errors are handled separately: only an
-        // abort of THIS run stays quiet. Command errors
-        // below never depend on the agent's last status.
-        try {
-          await harness.run(input);
-
-          console.log("[Session Saved]");
-
-        } catch (error) {
-          if (
-            !harness.lastRunAborted &&
-            harness.status !== "aborted"
-          ) {
-            console.error(error);
-          }
-
-        } finally {
-          lastInterrupt = 0;
-        }
-      }
-
+      await mcp.close();
     } catch (error) {
-      console.error("[Session Error]", error);
+      console.error("[MCP] Close failed", error);
     }
-  }
 
-} finally {
-  rl.close();
-  unsubscribe();
-  harness.dispose();
+    // Keep signal and exit handlers registered while
+    // MCP is shutting down, so an interruption can
+    // still reach the synchronous exit fallback.
+    process.removeListener("SIGINT", handleInterrupt);
+    process.removeListener("SIGTERM", handleTermination);
+    process.removeListener("exit", onExit);
+  }
 }
+
+await main();

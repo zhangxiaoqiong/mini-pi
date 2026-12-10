@@ -52,6 +52,8 @@ flowchart TD
 | context | 上下文组装、Token 预算、Memory、Compaction |
 | skills | Skill 发现、元数据校验与渐进式披露 |
 | extensions | Extension 注册、生命周期 Hook 与审计 |
+| mcp | MCP Client、stdio 连接与外部 Tool Adapter |
+| security | 默认拒绝的 Permission Engine 与审批接口 |
 | harness | Session、Skills、Extensions、权限和生命周期 |
 | cli | 命令行输入、输出及交互 |
 | tests | 单元测试、集成测试及回归验证 |
@@ -159,7 +161,27 @@ Hook 分为控制型与观察型：
 - Extension 作为可信本地代码运行在 Node.js 主进程内，没有插件沙箱。
 - Hook 使用协作式取消与超时；不响应 AbortSignal 的同步阻塞代码仍可能阻塞 Event Loop。
 
-## 11. 实现策略
+## 11. MCP、权限与沙箱
+
+MCP 用于标准化外部能力的发现和调用，不替代 Tool Calling 或 Tool Registry。
+
+当前实现：
+
+- `McpConnection` 通过 stdio 启动受信任的本地 MCP Server。
+- 只注册宿主配置的 `allowedTools`，不直接信任远端发现的全部工具。
+- 工具名称加 `mcp_<server-id>_` 前缀；描述和 JSON Schema 由宿主控制。
+- 权限通过 `beforeToolCall` Extension 执行，默认拒绝未知工具，支持 `allow`、`deny`、`ask`。
+- `ask` 只支持程序化 ApprovalHandler；没有 Handler 时默认拒绝。
+- 资源预算：最多 10 个工具、Catalog 4 KiB、单次结果 64 KiB、Transport Buffer 1 MiB。
+
+安全边界：
+
+- MCP 子进程是进程隔离，不是操作系统沙箱；它仍拥有当前用户的文件和网络权限。
+- 对 MCP Server 的信任必须在进程启动前建立，不能依赖工具调用阶段的 Permission Hook。
+- 尚未实现参数级/资源级权限、完整人工审批和 OS/Container Sandbox。
+- MCP 返回内容仍是不可信数据；System Prompt 和工具描述中的说明只能降低注入风险，不构成强制边界。
+
+## 12. 实现策略
 
 采用渐进式、项目驱动的开发方式。
 

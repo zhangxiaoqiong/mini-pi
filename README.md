@@ -60,6 +60,8 @@ src/
 ├── context/    # 上下文工程
 ├── skills/     # Skill 发现与渐进式披露
 ├── extensions/ # Extension 与生命周期 Hook
+├── mcp/        # MCP Client、Server 与 Tool Adapter
+├── security/   # Permission Engine 与审批接口
 ├── harness/    # Agent 运行环境
 ├── cli/        # 命令行交互
 └── index.ts    # 程序入口

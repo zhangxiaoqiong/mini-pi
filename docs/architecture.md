@@ -54,6 +54,8 @@ flowchart TD
 | extensions | Extension 注册、生命周期 Hook 与审计 |
 | mcp | MCP Client、stdio 连接与外部 Tool Adapter |
 | security | 默认拒绝的 Permission Engine 与审批接口 |
+| scheduler | DAG 校验、任务依赖与受限并发调度 |
+| subagent | 独立 Agent 实例与子任务上下文隔离 |
 | harness | Session、Skills、Extensions、权限和生命周期 |
 | cli | 命令行输入、输出及交互 |
 | tests | 单元测试、集成测试及回归验证 |
@@ -181,7 +183,37 @@ MCP 用于标准化外部能力的发现和调用，不替代 Tool Calling 或 T
 - 尚未实现参数级/资源级权限、完整人工审批和 OS/Container Sandbox。
 - MCP 返回内容仍是不可信数据；System Prompt 和工具描述中的说明只能降低注入风险，不构成强制边界。
 
-## 12. 实现策略
+## 12. 多 Agent 协作
+
+职责分离：
+
+| 模块 | 职责 |
+|---|---|
+| Planner | 由模型决定任务拆解方式 |
+| Scheduler | 确定性 DAG 调度、依赖与并发控制 |
+| Executor | 独立执行单个任务 |
+| Orchestrator | 规划、委托、汇总与最终判断 |
+
+当前实现：
+
+- `TaskScheduler` 执行前校验重复 ID、未知依赖和循环依赖。
+- 采用批次式调度，单次委托最多两个子任务并行。
+- 上游失败、跳过或取消时，下游任务标记为 `skipped`。
+- `SubagentRunner` 为每个任务创建独立 `Agent`，不继承父 Agent 的完整消息历史。
+- Subagent 默认不注册任何工具，不加载 Skills、MCP 或委托工具，避免权限扩张和递归委托。
+- `delegate_tasks` 是标准 Tool，仍然经过 Schema 校验、Permission Hook 和 Audit Hook。
+- 父 Agent 的 AbortSignal 会传播到 Scheduler、Subagent 和 Provider。
+
+当前限制：
+
+- 批次式调度不会动态补位；一个批次必须等待全部任务结束。
+- 没有 Host 全局并发限制和累计 Token/费用预算。
+- 子任务不单独持久化，不支持断点续跑或自动重试。
+- 子 Agent 事件尚未汇总到父 Agent EventBus。
+- 尚无通用权限继承机制；Subagent 采用“无工具”保守策略。
+- 取消和超时都是协作式的，依赖 Provider 正确响应 AbortSignal。
+
+## 13. 实现策略
 
 采用渐进式、项目驱动的开发方式。
 

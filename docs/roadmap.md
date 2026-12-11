@@ -63,7 +63,7 @@ Deliverable：支持多轮会话和任务恢复的 Agent。
 - [ ] Day 14：Harness 架构与源码研究
 - [x] Day 15：Skills、Extensions、Hooks
 - [x] Day 16：MCP、权限与 Sandbox
-- [ ] Day 17：任务调度、Subagent 与系统集成
+- [x] Day 17：任务调度、Subagent 与系统集成
 
 Deliverable：可扩展、具备基本执行控制的 Mini Pi Harness。
 
@@ -94,6 +94,7 @@ Deliverable：可运行的 AI Agent 全栈应用原型。
 
 - 2026-12-10：Day 15 代码已实现，并通过 79 项自动化测试；课程笔记见 `docs/lessons/day15.md`。
 - 2026-12-10：Day 16 代码已实现，并通过 99 项自动化测试；课程笔记见 `docs/lessons/day16.md`。
+- 2026-12-11：Day 17 代码已实现，并通过 114 项自动化测试；课程笔记见 `docs/lessons/day17.md`。
 - 21 课为学习及原型开发路线，不是生产级交付承诺。
 
 课程讲授进度与代码实现进度分别管理。只有实际完成并验证的功能才能标记为已完成。

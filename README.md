@@ -62,8 +62,9 @@ src/
 ├── extensions/ # Extension 与生命周期 Hook
 ├── mcp/        # MCP Client、Server 与 Tool Adapter
 ├── security/   # Permission Engine 与审批接口
+├── scheduler/  # DAG 任务调度与并发控制
+├── subagent/   # 独立子任务执行器
 ├── harness/    # Agent 运行环境
-├── cli/        # 命令行交互
 └── index.ts    # 程序入口
 tests/          # 自动化测试
 docs/           # 技术文档

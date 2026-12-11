@@ -71,7 +71,7 @@ Deliverable：可扩展、具备基本执行控制的 Mini Pi Harness。
 
 **Target: v1.0.0**
 
-- [ ] Day 18：React 与 TypeScript UI
+- [x] Day 18：React 与 TypeScript UI
 - [ ] Day 19：Next.js、Agent API 与流式交互
 - [ ] Day 20：PostgreSQL、Redis、Docker 与部署
 - [ ] Day 21：Tracing、Evals、验收与架构复盘
@@ -95,6 +95,7 @@ Deliverable：可运行的 AI Agent 全栈应用原型。
 - 2026-12-10：Day 15 代码已实现，并通过 79 项自动化测试；课程笔记见 `docs/lessons/day15.md`。
 - 2026-12-10：Day 16 代码已实现，并通过 99 项自动化测试；课程笔记见 `docs/lessons/day16.md`。
 - 2026-12-11：Day 17 代码已实现，并通过 114 项自动化测试；课程笔记见 `docs/lessons/day17.md`。
+- 2026-12-11：Day 18 Web Console 已实现；后端回归 114 项，Web 项目 19 项测试通过；课程笔记见 `docs/lessons/day18.md`。
 - 21 课为学习及原型开发路线，不是生产级交付承诺。
 
 课程讲授进度与代码实现进度分别管理。只有实际完成并验证的功能才能标记为已完成。

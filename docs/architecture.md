@@ -57,6 +57,7 @@ flowchart TD
 | scheduler | DAG 校验、任务依赖与受限并发调度 |
 | subagent | 独立 Agent 实例与子任务上下文隔离 |
 | harness | Session、Skills、Extensions、权限和生命周期 |
+| web | React / Next.js 控制台、UI 事件投影与 Mock 流 |
 | cli | 命令行输入、输出及交互 |
 | tests | 单元测试、集成测试及回归验证 |
 
@@ -213,7 +214,45 @@ MCP 用于标准化外部能力的发现和调用，不替代 Tool Calling 或 T
 - 尚无通用权限继承机制；Subagent 采用“无工具”保守策略。
 - 取消和超时都是协作式的，依赖 Provider 正确响应 AbortSignal。
 
-## 13. 实现策略
+## 13. Web UI 与事件投影
+
+`web/` 是独立的 Next.js App Router 项目，不进入根目录 TypeScript 编译范围，也不依赖根目录 npm 脚本。当前实现为 Day 18 的 Mock 控制台。
+
+数据流：
+
+```text
+mockAgentStream / Day 19 API Adapter
+  → UIEvent
+  → chatReducer
+  → ChatState
+  → React
+```
+
+核心契约：
+
+- `UIEvent` 是前端 DTO，与后端 `AgentEvent` 解耦，不直接复用后端类型。
+- `run_start` 由客户端在发起请求前本地 dispatch。这样即使请求在首个事件前失败，`run_end` 仍能把 Run 标记为 `failed`，而不是被 Reducer 忽略。
+- `ChatMessage.parts` 是有序联合类型：`text` 与 `tool` 按真实事件顺序交错。工具详情只保存在 `ChatState.tools`，Part 仅保存引用，避免双重状态更新。
+- Reducer 只接受当前 active run 的事件；迟到事件、重复 `tool_start` 和跨 Run 事件均被忽略。
+- `run_end` 会把仍未结束的工具标记为 `cancelled` 或 `error`。
+- 输入框支持 Enter 发送、Shift+Enter 换行，并通过 `nativeEvent.isComposing` 避免中文 IME 确认候选词时误发送。
+
+身份边界：
+
+| 标识 | 生成方 | Day 18 用途 |
+|---|---|---|
+| client runId | 浏览器 | UI 请求关联与状态隔离 |
+| backend runId | Agent Runtime | Day 19 由 Adapter 映射 |
+| sessionId | Harness | Day 19 会话关联 |
+
+当前限制：
+
+- 使用 Mock 事件流，不调用真实模型或工具。
+- 没有 Session 侧栏、真实 Context Usage、Turn 耗时、权限审批、Markdown 渲染和会话恢复。
+- 工具参数与结果只作为文本渲染，不使用 `dangerouslySetInnerHTML`。
+- Day 19 适配层必须把 `tool_end.content` 映射为 UI 的 `result`，并且不能把 `agent_end` 直接当作成功的 `run_end`；最终状态应以 `harness.run()` 完成为准。
+
+## 14. 实现策略
 
 采用渐进式、项目驱动的开发方式。
 

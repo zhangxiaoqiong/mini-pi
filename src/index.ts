@@ -22,6 +22,10 @@ import {
 } from "./extensions/audit.js";
 
 import {
+  createDelegationExtension
+} from "./extensions/delegation.js";
+
+import {
   McpConnection
 } from "./mcp/client.js";
 
@@ -99,6 +103,8 @@ const permissions = new PermissionEngine({
 
   read_artifact: "allow",
   load_skill: "allow",
+
+  delegate_tasks: "allow",
 
   mcp_stats_calculate_mean: "allow"
 });
@@ -306,7 +312,9 @@ async function main(): Promise<void> {
         {
           name: "statistics-mcp",
           tools: mcpTools
-        }
+        },
+
+        createDelegationExtension(provider)
       ]
     );
 

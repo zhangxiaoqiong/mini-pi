@@ -10,7 +10,8 @@ import {
 } from "react";
 
 import { ToolCard } from "@/components/tool-card";
-import { mockAgentStream } from "@/lib/mock-agent";
+import { abortRun, agentStream, resetSession } from "@/lib/agent-client";
+import { createControl, type Phase } from "@/lib/run-control";
 import {
   chatReducer,
   initialChatState
@@ -110,16 +111,35 @@ export default function Home() {
     null
   );
 
+  const controlRef = useRef<ReturnType<typeof createControl> | null>(null);
+  const [phase, setPhase] = useState<Phase>("connecting");
+  const [warning, setWarning] = useState<string>();
+  const [resetting, setResetting] = useState(false);
+  const resetLock = useRef(false);
   const running = state.status === "running";
 
   useEffect(() => {
     return () => {
+      controlRef.current?.finish();
       controllerRef.current?.abort();
     };
   }, []);
 
-  function stopRun() {
-    controllerRef.current?.abort();
+  async function reset() {
+    if (controllerRef.current || resetLock.current) return;
+    resetLock.current = true;
+    setResetting(true);
+    setWarning(undefined);
+    try {
+      await resetSession();
+      dispatch({ type: "reset" });
+      setInput("");
+    } catch {
+      setWarning("Could not start a new session. Check the server and retry.");
+    } finally {
+      resetLock.current = false;
+      setResetting(false);
+    }
   }
 
   async function submit(
@@ -131,6 +151,7 @@ export default function Home() {
 
     if (
       !prompt ||
+      resetLock.current ||
       running ||
       controllerRef.current
     ) {
@@ -143,6 +164,14 @@ export default function Home() {
     setInput("");
 
     const runId = createRunId();
+    setPhase("connecting");
+    setWarning(undefined);
+    const control = createControl(() => abortRun(runId), (next, message) => {
+      if (controllerRef.current !== controller) return;
+      setPhase(next);
+      setWarning(message);
+    });
+    controlRef.current = control;
 
     try {
       // runSession dispatches run_start before invoking the stream.
@@ -151,11 +180,16 @@ export default function Home() {
         runId,
         prompt,
         signal: controller.signal,
-        stream: mockAgentStream,
-        dispatch
+        stream: (id, signal) => agentStream(prompt, id, signal, control.accept),
+        dispatch(event) {
+          if (event.type === "run_end") control.finish();
+          dispatch(event);
+        }
       });
     } finally {
       if (controllerRef.current === controller) {
+        control.finish();
+        controlRef.current = null;
         controllerRef.current = null;
       }
     }
@@ -194,8 +228,12 @@ export default function Home() {
           </div>
         </div>
 
+        <button className="button" type="button" disabled={running || resetting}
+          onClick={reset}>
+          {resetting ? "Starting…" : "New session"}
+        </button>
         <span className={`run-badge run-${state.status}`}>
-          {STATUS_LABELS[state.status]}
+          {running ? phase : STATUS_LABELS[state.status]}
         </span>
       </header>
 
@@ -206,12 +244,11 @@ export default function Home() {
         <div className="messages" aria-live="polite">
           {state.messages.length === 0 ? (
             <div className="empty-state">
-              <p className="eyebrow">Day 18</p>
+              <p className="eyebrow">Day 19</p>
               <h2>Watch the agent work.</h2>
               <p>
-                This console streams a deterministic mock run.
-                Text and tool calls become ordered message
-                parts, so the execution trail stays visible.
+                Try “Multiply 37 by 41 using the multiply tool.”
+                This local console shares one session across tabs.
               </p>
             </div>
           ) : null}
@@ -226,6 +263,7 @@ export default function Home() {
           ))}
         </div>
 
+        {warning ? <div role="alert" className="error-banner">{warning}</div> : null}
         {state.error ? (
           <div className="error-banner" role="alert">
             {state.error}
@@ -240,7 +278,7 @@ export default function Home() {
               setInput(event.target.value)
             }
             onKeyDown={handleKeyDown}
-            placeholder="Ask Mini Pi to inspect or change the runtime..."
+            placeholder="Ask Mini Pi…"
             rows={3}
             aria-label="Message"
             spellCheck={false}
@@ -256,7 +294,8 @@ export default function Home() {
                 <button
                   className="button button-stop"
                   type="button"
-                  onClick={stopRun}
+                  onClick={() => controlRef.current?.stop()}
+                  disabled={phase === "cancelling"}
                 >
                   Stop
                 </button>
@@ -265,7 +304,7 @@ export default function Home() {
               <button
                 className="button button-send"
                 type="submit"
-                disabled={running || !input.trim()}
+                disabled={running || resetting || !input.trim()}
               >
                 Send
               </button>
@@ -275,8 +314,8 @@ export default function Home() {
       </section>
 
       <footer className="app-footer">
-        <span>Mock stream · no model or tool execution</span>
-        <span>Mini Pi / Day 18</span>
+        <span>Live agent · write, edit and bash disabled</span>
+        <span>Mini Pi / Day 19</span>
       </footer>
     </main>
   );

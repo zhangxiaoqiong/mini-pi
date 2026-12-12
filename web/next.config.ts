@@ -1,11 +1,12 @@
+import path from "node:path";
 import type { NextConfig } from "next";
 
 const nextConfig: NextConfig = {
-  turbopack: {
-    // The repository root also has a package-lock.json for the backend.
-    // Keep Turbopack scoped to this standalone web project.
-    root: process.cwd()
-  }
+  // Keep small SSE control frames visible immediately.
+  compress: false,
+  agentRules: false,
+  experimental: { agentUpgrade: false },
+  turbopack: { root: path.resolve(__dirname, "..") }
 };
 
 export default nextConfig;

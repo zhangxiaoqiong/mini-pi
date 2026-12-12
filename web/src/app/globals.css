@@ -76,6 +76,7 @@ textarea {
 }
 
 .app-header {
+  flex-wrap: wrap;
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -490,6 +491,8 @@ textarea {
 }
 
 .button {
+  background: var(--panel);
+  color: var(--text);
   padding: 9px 16px;
   border: 1px solid var(--border);
   border-radius: 10px;
@@ -565,6 +568,10 @@ textarea {
     padding: 16px 10px 10px;
     gap: 10px;
   }
+
+  .app-header { gap: 8px; }
+  .app-header .brand { flex-basis: 100%; }
+  .app-header .button { padding: 6px 10px; }
 
   .brand-mark {
     width: 38px;

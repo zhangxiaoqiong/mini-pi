@@ -49,7 +49,7 @@ export class AgentHarness {
   private agent?: Agent;
 
   private runController?: AbortController;
-  private runAborted = false;
+  private outcome?: RunOutcome["status"];
 
   private busy = false;
   private disposed = false;
@@ -194,9 +194,8 @@ export class AgentHarness {
   async run(
     prompt: string
   ): Promise<AssistantMessage> {
-    this.runAborted = false;
-
     return this.exclusive(async () => {
+      this.outcome = undefined;
       const agent = this.agent;
 
       if (!agent) {
@@ -204,6 +203,7 @@ export class AgentHarness {
       }
 
       if (this.persistenceFailed) {
+        this.outcome = "persistence_failed";
         throw new Error(
           "Session persistence failed; reload before running"
         );
@@ -284,6 +284,7 @@ export class AgentHarness {
       } catch (error) {
         if (
           controller.signal.aborted &&
+          error === controller.signal.reason &&
           outcome.status === "failed"
         ) {
           outcome = { status: "aborted" };
@@ -292,8 +293,7 @@ export class AgentHarness {
         throw error;
 
       } finally {
-        this.runAborted =
-          outcome.status === "aborted";
+        this.outcome = outcome.status;
 
         try {
           stopTracking();
@@ -357,8 +357,12 @@ export class AgentHarness {
     return this.agent?.status ?? "idle";
   }
 
+  get lastRunOutcome(): RunOutcome["status"] | undefined {
+    return this.outcome;
+  }
+
   get lastRunAborted(): boolean {
-    return this.runAborted;
+    return this.outcome === "aborted";
   }
 
   get isBusy(): boolean {

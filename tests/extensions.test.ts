@@ -35,6 +35,7 @@ import { ToolRegistry } from "../src/tools/registry.js";
 import { multiplyTool } from "../src/tools/multiply.js";
 
 import { AgentHarness } from "../src/harness/harness.js";
+import { SessionStore } from "../src/session/store.js";
 
 import {
   createHarnessConfig
@@ -815,3 +816,30 @@ test("Hook cannot mutate actual arguments", async () => {
     { result: 6 }
   );
 });
+
+for (const fail of [false, true]) {
+  test("Stop during persistence preserves " + (fail ? "failure" : "success"), async t => {
+    await withTemp(async root => {
+      const harness = new AgentHarness(createProvider(), createHarnessConfig(root));
+      await harness.newSession();
+      const append = SessionStore.prototype.appendRun;
+      t.mock.method(SessionStore.prototype, "appendRun", async function (
+        this: SessionStore, ...args: Parameters<typeof append>
+      ) {
+        assert.equal(harness.abort(), true);
+        if (fail) throw new Error("Disk full");
+        await append.apply(this, args);
+      });
+      if (fail) {
+        await assert.rejects(harness.run("one"), /Disk full/);
+        assert.equal(harness.lastRunOutcome, "persistence_failed");
+        await assert.rejects(harness.run("two"), /reload before running/);
+      } else {
+        await harness.run("one");
+        assert.equal(harness.lastRunOutcome, "completed");
+      }
+      assert.equal(harness.lastRunAborted, false);
+      harness.dispose();
+    });
+  });
+}

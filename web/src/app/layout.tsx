@@ -5,7 +5,7 @@ import "./globals.css";
 export const metadata: Metadata = {
   title: "Mini Pi — Agent Console",
   description:
-    "A Day 18 mock streaming console for the Mini Pi agent harness."
+    "A local streaming console for the Mini Pi agent harness."
 };
 
 export default function RootLayout({

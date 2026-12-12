@@ -50,15 +50,18 @@ npm start
 
 ## Web Console
 
-Day 18 的 Web UI 是独立的 Next.js 项目：
+Day 19 通过 Next.js 和 SSE 调用真实模型，可能产生费用。仅限本机单用户，所有标签页共享一个会话。先在根目录安装后端依赖，再安装 Web 依赖。
 
 ```bash
+npm ci
 cd web
-npm install
-npm run dev
+npm ci
+MINI_PI_PROJECT_ROOT="$(cd .. && pwd)" node --env-file=../.env "$(command -v npm)" run dev
 ```
 
-验证命令：
+上例使用 Node.js 24 和根目录已有的模型配置。也可将四项服务端变量放入 `web/.env.local` 后执行 `npm run dev`，见 [Web 配置](web/README.md)。访问 http://127.0.0.1:3000 。修改后端后重新启动开发服务。
+
+从仓库根目录验证 Web 项目：
 
 ```bash
 cd web
@@ -68,7 +71,7 @@ npm run lint
 npm run build
 ```
 
-Web 项目使用 Mock 事件流，当前不会调用真实 Agent API，也不会执行工具。根目录与 `web/` 是两个独立的 npm 项目，测试数量分别统计。
+两个 npm 项目的测试分别统计。Web 使用独立的 `.mini-pi/web/`，默认拒绝 write、edit、bash，未启用 MCP。
 
 ## 项目结构
 
@@ -87,7 +90,8 @@ src/
 ├── scheduler/  # DAG 任务调度与并发控制
 ├── subagent/   # 独立子任务执行器
 ├── harness/    # Agent 运行环境
-└── index.ts    # 程序入口
+├── web-api.ts  # Web 服务端公开集成入口
+└── index.ts    # CLI 程序入口
 web/            # Next.js Web Console（独立 npm 项目）
 tests/          # 自动化测试
 docs/           # 技术文档
@@ -105,7 +109,7 @@ docs/           # 技术文档
 
 Early development.
 
-Day 18 已完成 React / Next.js Web Console 原型，当前使用 Mock 事件流；真实 Agent API、会话恢复和审批界面将在后续课程实现。上述能力为规划，并非已经全部实现。
+[Day 19](docs/lessons/day19.md) 已接入真实 Agent、工具调用、取消和故障后新建会话。历史会话选择、多用户鉴权和部署仍待实现。
 
 ## Design Philosophy
 

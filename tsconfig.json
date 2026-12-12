@@ -11,6 +11,7 @@
     "skipLibCheck": true,
     "forceConsistentCasingInFileNames": true,
     "sourceMap": true,
+    "declaration": true,
     "types": ["node"]
   },
   "include": ["src/**/*.ts"],

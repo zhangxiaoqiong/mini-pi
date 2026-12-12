@@ -57,7 +57,7 @@ flowchart TD
 | scheduler | DAG 校验、任务依赖与受限并发调度 |
 | subagent | 独立 Agent 实例与子任务上下文隔离 |
 | harness | Session、Skills、Extensions、权限和生命周期 |
-| web | React / Next.js 控制台、UI 事件投影与 Mock 流 |
+| web | React / Next.js 控制台、UI 事件投影与 SSE |
 | cli | 命令行输入、输出及交互 |
 | tests | 单元测试、集成测试及回归验证 |
 
@@ -216,12 +216,12 @@ MCP 用于标准化外部能力的发现和调用，不替代 Tool Calling 或 T
 
 ## 13. Web UI 与事件投影
 
-`web/` 是独立的 Next.js App Router 项目，不进入根目录 TypeScript 编译范围，也不依赖根目录 npm 脚本。当前实现为 Day 18 的 Mock 控制台。
+Web 的 npm 生命周期脚本先编译后端，Next.js 服务端从 `dist/web-api.js` 加载 ESM 与类型声明。CLI 入口不会被导入。客户端只引用协议和 UI 模块。
 
-数据流：
+进程内的 RunManager 注入 Harness Factory。Chat 请求先通过 Origin、Host、JSON 字节限制和字段校验，再同步预留、发送接收确认、异步准备 Harness。订阅按 Session 与 Runtime Run ID 过滤，向 UI 映射客户端 ID。只有 Harness 保存成功才发送 completed。退出时解除订阅并释放预留。Reset 与整个过程互斥，先准备新会话，成功后替换并释放旧实例。
 
 ```text
-mockAgentStream / Day 19 API Adapter
+AgentHarness → event-adapter → SSE → agentStream → runSession
   → UIEvent
   → chatReducer
   → ChatState
@@ -239,20 +239,21 @@ mockAgentStream / Day 19 API Adapter
 
 身份边界：
 
-| 标识 | 生成方 | Day 18 用途 |
+| 标识 | 生成方 | 用途 |
 |---|---|---|
 | client runId | 浏览器 | UI 请求关联与状态隔离 |
 | backend runId | Agent Runtime | Day 19 由 Adapter 映射 |
 | sessionId | Harness | Day 19 会话关联 |
 
-当前限制：
+## 14. 取消、故障和边界
 
-- 使用 Mock 事件流，不调用真实模型或工具。
-- 没有 Session 侧栏、真实 Context Usage、Turn 耗时、权限审批、Markdown 渲染和会话恢复。
-- 工具参数与结果只作为文本渲染，不使用 `dangerouslySetInnerHTML`。
-- Day 19 适配层必须把 `tool_end.content` 映射为 UI 的 `result`，并且不能把 `agent_end` 直接当作成功的 `run_end`；最终状态应以 `harness.run()` 完成为准。
+- Stop 先记录意图，收到 run_accepted 后调用 Abort。请求成功仅表明找到了该 Run，页面继续消费 run_end。断连或发送队列超限时请求协作取消，等待 Harness 清理。
+- tool_end 的成功内容映射为 result，工具异常返回固定提示。工具失败可以由 Agent 处理，整个 Run 仍可能完成。工具参数与正常结果以文本展示，可能含工作区数据。
+- 保存失败锁定当前会话，保留 UI 输出。New session 成功后清空本页消息。其他标签页不会自动同步，刷新页面也不会自动加载历史。
+- 仅支持本机 HTTP 单用户单进程。Origin 检查无法替代身份认证。队列限制只覆盖 Web Streams 本身。没有跨实例锁、审批界面或自动恢复。
+- 模型和工具参数可能包含敏感数据，不要向共享会话输入凭据。API Key 只由服务端 Provider 使用。
 
-## 14. 实现策略
+## 15. 实现策略
 
 采用渐进式、项目驱动的开发方式。
 

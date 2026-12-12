@@ -20,7 +20,8 @@ export interface HarnessConfig {
 export function createHarnessConfig(
   projectRoot = process.cwd()
 ): HarnessConfig {
-  const root = path.resolve(projectRoot);
+  // Runtime data is supplied by the host and must stay outside build traces.
+  const root = path.resolve(/* turbopackIgnore: true */ projectRoot);
 
   return {
     projectRoot: root,

@@ -33,7 +33,7 @@ function toolExecutionId(
 }
 
 /**
- * Pure reducer for the mock agent console.
+ * Pure reducer for the agent console.
  *
  * Invariants:
  * - events for a non-active run are ignored, which isolates late stream data;
@@ -44,9 +44,11 @@ function toolExecutionId(
  */
 export function chatReducer(
   state: ChatState,
-  event: UIEvent
+  event: UIEvent | { type: "reset" }
 ): ChatState {
   switch (event.type) {
+    case "reset":
+      return initialChatState;
     case "run_start": {
       if (
         state.status === "running" ||
